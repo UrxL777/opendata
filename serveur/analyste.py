@@ -1,564 +1,648 @@
 """
-L'Analyste (Atlas dans son rôle de data analyst) : construit le dashboard automatique d'un jeu de données.
+L'Analyste : construit le dashboard automatique d'un jeu de données.
 
-Le partage du travail :
-  1. Python lit tout le fichier et donne des FAITS sur chaque colonne (cases vides, valeurs différentes,
-     colonne vide ou identique partout). Pour le reste, il donne seulement un AVIS.
-  2. Atlas comprend le sens : il décrit chaque colonne et décide lesquelles servent à l'analyse.
-  3. Atlas trouve la question phare et ÉCRIT LES REQUÊTES SQL (une ou deux) qui y répondent,
-     avec la façon de dessiner chaque graphique.
-  4. Python exécute les requêtes avec DuckDB (lecture seule) et renvoie les erreurs à Atlas,
-     qui corrige (3 essais au maximum).
-  5. Atlas écrit le texte à partir des résultats ; Python le contrôle (chiffres inventés, causes,
-     devises) avant l'enregistrement. React dessine ensuite les graphiques.
+Le partage du travail (inspiré des « Quick Insights » de Power BI) :
+  1. Atlas dit, une seule fois, ce qu'est chaque colonne (son SENS : quantité, mesure, date, groupe…).
+  2. Python vérifie ce sens avec des règles valables pour tous les fichiers ; sinon, il garde un sens sûr.
+  3. Python essaie toutes les analyses permises par ces sens. Pour chacune, UNE SEULE RÈGLE fabrique
+     en même temps le calcul (SQL), le titre et le graphique : ils ne peuvent pas se contredire.
+  4. Python note chaque analyse (sa force statistique) et garde les meilleures. Atlas ne choisit pas :
+     il peut seulement AJOUTER le graphique d'une colonne qu'il juge importante, jamais en retirer.
+  5. Atlas rédige la question et les phrases ; Python vérifie chaque chiffre, chaque monnaie et
+     refuse les mots qui affirment une cause. React dessine ensuite les graphiques.
 """
 import json
 import re
 
+import duckdb
+import numpy as np
 import pandas as pd
 
-from agent import _appeler_analyste, mettre_en_forme_resultat, retirer_devises_inventees, _valeurs_filtre, \
-    completion_avec_secours
+from agent import _appeler_analyste, mettre_en_forme_resultat, _valeurs_filtre, base_du_kpi
 from modules.requetes import executer_requete
 
-SEUIL_ECARTER = 30   # % de cases vides au-delà duquel une colonne est écartée de l'analyse
-MAX_GRAPHIQUES = 2   # une question phare : un graphique, deux si la question a deux parties
+MAX_KPI = 4
+MAX_GRAPHIQUES = 4          # choisis par Python ; une colonne principale peut en ajouter un
 MAX_FILTRES = 3
-MAX_ESSAIS = 3       # essais pour corriger une requête qui échoue
-MAX_POINTS_DATES = 31
-MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août",
-        "septembre", "octobre", "novembre", "décembre"]
+POINTS_NUAGE = 300          # points dessinés dans un nuage
+MIN_LIGNES_MOYENNE = 5      # une moyenne calculée sur moins de 5 lignes n'est pas affichée
+
+SENS = {
+    "quantite": "un nombre qui s'additionne (ventes, écoutes, cas, décès…)",
+    "mesure": "un nombre qui ne s'additionne pas (âge, note, prix, durée, taux par habitant…)",
+    "pourcentage": "un pourcentage (entre 0 et 100)",
+    "categorie": "un groupe qui revient sur plusieurs lignes (région, genre, sexe…)",
+    "nom": "le nom propre de chaque ligne (titre d'une chanson, nom d'un pays, d'un livre…)",
+    "date": "une date complète",
+    "annee": "une année",
+    "identifiant": "un code ou un numéro qui identifie une ligne (aucun calcul)",
+    "ignorer": "une colonne technique ou sans intérêt pour l'analyse (code, constante, borne d'intervalle…)",
+}
+DEVISES = re.compile(r"(€|\$|£|\beuros?\b|\bdollars?\b|\bF ?CFA\b|\bfrancs?\b)", re.I)
+CAUSE = re.compile(r"\b(cause|causé|causent|entraîn\w*|provoqu\w*|influenc\w*|explique\w*|grâce à|à cause|"
+                   r"impact\w*|dû|due|dues|dus|détermin\w*|facteur\w*|refl[eè]t\w*)\b", re.I)
 
 
-# ─── 1. Python : les faits sur chaque colonne ─────────────────────────────────
+# ═══ 1. Le résumé de chaque colonne, fait par Python, pour Atlas ══════════════
 
-def _simple(v):
-    if v is None or (isinstance(v, float) and pd.isna(v)):
-        return None
-    if hasattr(v, "item"):
-        v = v.item()
-    if isinstance(v, float):
-        return round(v, 4)
-    s = str(v)
-    return s if len(s) <= 60 else s[:60] + "…"
-
-
-def profiler(df: pd.DataFrame) -> dict:
-    """Résumé de chaque colonne, calculé sur tout le fichier. Python ne décide que des faits sûrs."""
-    # Pour chaque colonne : type, cases vides, valeurs différentes, min, max, moyenne, valeurs fréquentes
-    n = len(df)
-    textes = [c for c in df.columns if df[c].dtype == object]
-    colonnes = []
+def resume_colonnes(df: pd.DataFrame) -> list:
+    resume = []
     for c in df.columns:
         s = df[c]
-        vides = int(s.isna().sum())
-        nb = int(s.nunique(dropna=True))
         info = {"nom": c, "type": "nombre" if pd.api.types.is_numeric_dtype(s) else
                 ("date" if pd.api.types.is_datetime64_any_dtype(s) else "texte"),
-                "cases_vides": vides, "pct_vides": round(vides / n * 100, 1) if n else 0, "valeurs_differentes": nb}
-        v = s.dropna()
-        if info["type"] == "nombre" and len(v):
-            info.update({"min": _simple(v.min()), "max": _simple(v.max()), "moyenne": _simple(v.mean())})
-        if len(v):
-            info["valeurs_frequentes"] = [_simple(x) for x in v.value_counts().head(6).index]
-        # Faits sûrs : Python décide
-        if vides == n:
-            info["fait_python"] = f"entièrement vide ({vides} lignes sur {n})"
-        elif nb == 1:
-            info["fait_python"] = f"identique sur toutes les lignes (« {_simple(v.iloc[0])} »)"
-        elif info["pct_vides"] > SEUIL_ECARTER:
-            info["fait_python"] = f"{vides} cases vides sur {n} ({info['pct_vides']} %), trop pour être fiable"
-        else:
-            # Avis seulement : Atlas décide, selon le sens de la colonne
-            for autre in textes:
-                if autre != c and df[autre].nunique() == nb and 1 < nb < n \
-                        and df.groupby(c)[autre].nunique().max() == 1 \
-                        and df[autre].astype(str).str.len().mean() > s.astype(str).str.len().mean():
-                    info["avis_python"] = f"semble être un code qui répète la colonne {autre} ; à toi de juger"
-                    break
-        colonnes.append(info)
-    # 5 lignes d'exemple tirées au hasard dans tout le fichier
-    exemples = df.sample(min(5, n), random_state=42).to_dict(orient="records") if n else []
-    exemples = [{k: _simple(v) for k, v in ligne.items()} for ligne in exemples]
-    return {"nb_lignes": n, "nb_colonnes": df.shape[1], "colonnes": colonnes, "lignes_exemple": exemples}
+                "valeurs_differentes": int(s.nunique()), "cases_vides": int(s.isna().sum())}
+        if pd.api.types.is_numeric_dtype(s) and s.notna().any():
+            info.update(min=float(s.min()), max=float(s.max()), moyenne=round(float(s.mean()), 3))
+        info["exemples"] = [e[:60] for e in s.dropna().astype(str).value_counts().head(5).index.tolist()]
+        resume.append(info)
+    return resume
 
 
-def _profil_compact(profil: dict, budget_caracteres: int = 14000) -> dict:
-    """Allège le profil d'un fichier très large pour rester sous la limite de tokens de Groq."""
-    texte = json.dumps(profil, ensure_ascii=False, default=str)
-    if len(texte) <= budget_caracteres:
-        return profil
-    allege = dict(profil, lignes_exemple=profil["lignes_exemple"][:2])
-    allege["colonnes"] = [{k: v for k, v in c.items() if k != "valeurs_frequentes"} | (
-        {"valeurs_frequentes": c["valeurs_frequentes"][:2]} if c.get("valeurs_frequentes") else {})
-        for c in profil["colonnes"]]
-    return allege
+PROMPT_SENS = """Tu es Atlas, data analyst. Tu reçois le résumé de chaque colonne d'un fichier de données.
+Pour CHAQUE colonne, donne :
+- "sens" : un seul de ces mots : {sens}
+- "libelle" : un nom court en français (ex. « écoutes », « note », « année de sortie », « région »). Garde les noms propres et les sigles tels quels.
+  Il ne commence jamais par « nombre de » ni « total » : écris seulement la chose (« enfants », « playlists Spotify »).
+- "unite" : l'unité si elle est claire (ex. « litres par habitant », « ans », « % »), sinon "". N'invente jamais de monnaie.
+- "description" : une phrase courte qui dit ce que contient la colonne.
+Donne aussi :
+- "description_jeu" : deux phrases simples qui présentent le fichier ;
+- "une_ligne" : ce que représente une ligne du fichier, au singulier et au pluriel (ex. {{"singulier": "titre", "pluriel": "titres"}}) ;
+- "principales" : les 1 ou 2 colonnes de nombres qui sont le cœur du fichier ;
+- "date_principale" : la colonne de date ou d'année qui date l'évènement décrit par chaque ligne (pas une date de naissance), ou null.
+Règles : une colonne de nombres qui s'additionnent → "quantite" ; un taux par habitant, une moyenne, un âge, une note, un prix → "mesure" ;
+une colonne constante, un code technique, une borne basse/haute d'intervalle de confiance → "ignorer" ; les textes longs et uniques (titres, noms) → "nom".
+Réponds uniquement en JSON : {{"description_jeu": "...", "une_ligne": {{"singulier": "...", "pluriel": "..."}}, "principales": ["..."], "date_principale": "...", "colonnes": [{{"nom": "...", "sens": "...", "libelle": "...", "unite": "", "description": "..."}}]}}"""
 
 
-# ─── 2. Atlas : la description des colonnes ───────────────────────────────────
+# ═══ 2. Python vérifie le sens donné par Atlas (règles valables pour tous les fichiers) ═══
 
-PROMPT_DESCRIPTION = """Tu es Atlas, l'assistant de la plateforme OpenData. Quelqu'un vient de publier un jeu de données et tu dois le présenter à des personnes qui ne connaissent pas forcément la data.
-Tu ne vois pas le fichier : Python l'a lu en entier et te donne un résumé de chaque colonne.
-
-Écris :
-- "description_jeu" : deux phrases simples qui disent de quoi parle ce jeu de données et ce que représente une ligne.
-- "colonnes" : toutes les colonnes du fichier, dans l'ordre, sans en oublier une seule. Pour chacune, une phrase correcte et naturelle qui explique simplement ce qu'elle contient. Si elle ne sert pas à l'analyse, la phrase le fait comprendre naturellement, avec la raison. Indique "gardee" : true ou false.
-  Une colonne qui a un "fait_python" n'est pas gardée, et ta phrase reprend ce fait. Un "avis_python" est seulement un avis : c'est toi qui décides, selon le sens de la colonne. Ne garde pas non plus ce qui ne sert pas à comprendre le sujet : informations techniques sur le fichier, colonne qui répète ou se déduit d'une autre.
-- "mesure_principale" : le nom exact de la colonne de nombres qui mesure ce dont parle le jeu de données, ou null s'il n'y en a pas.
-- "unite_mesure" : l'unité de cette mesure seulement si elle est écrite dans le titre, les colonnes ou les valeurs, sinon null. Ne devine jamais une devise.
-
-Réponds uniquement en JSON : {"description_jeu": "...", "colonnes": [{"nom": "...", "description": "...", "gardee": true}], "mesure_principale": "...", "unite_mesure": null}"""
-
-
-def decrire_colonnes(profil: dict, titre: str, description: str) -> dict:
-    """Atlas décrit chaque colonne ; le code a le dernier mot sur les faits sûrs et complète les oublis."""
-    # 1. Atlas reçoit le titre, la description et le profil (pas les données elles-mêmes)
-    entree = json.dumps({"titre": titre, "description_publiee": description, **_profil_compact(profil)},
-                        ensure_ascii=False, default=str)
-    desc = _appeler_analyste([{"role": "system", "content": PROMPT_DESCRIPTION},
-                              {"role": "user", "content": entree}], "description des colonnes")
-    # 2. Python vérifie : une colonne avec un fait sûr (vide, identique partout, trop de vides) n'est jamais gardée,
-    #    et une colonne oubliée par Atlas reçoit quand même une phrase
-    faits = {c["nom"]: c.get("fait_python") for c in profil["colonnes"]}
-    proposees = {str(c.get("nom")): c for c in (desc.get("colonnes") or []) if isinstance(c, dict)}
-    colonnes = []
-    for c in profil["colonnes"]:
-        nom, fait = c["nom"], faits.get(c["nom"])
-        p = proposees.get(nom)
-        if p and str(p.get("description") or "").strip():
-            phrase = str(p["description"]).strip()
-        elif fait:
-            phrase = f"Cette colonne n'est pas utilisée pour l'analyse : elle est {fait}."
-        else:
-            phrase = "Cette colonne n'a pas pu être décrite."
-        colonnes.append({"nom": nom, "description": phrase, "gardee": bool(p and p.get("gardee")) and not fait})
-    mesure = desc.get("mesure_principale")
-    return {
-        "description_jeu": str(desc.get("description_jeu") or "").strip(),
-        "colonnes": colonnes,
-        "mesure_principale": mesure if mesure in faits else None,
-        "unite_mesure": desc.get("unite_mesure") or None,
-    }
-
-
-# ─── 3 et 4. Atlas écrit les requêtes, Python les exécute ─────────────────────
-
-PROMPT_PLAN = """Tu es Atlas, data analyst. Tu reçois la description d'un jeu de données et de ses colonnes utiles, avec un résumé calculé par Python sur tout le fichier.
-Les données sont dans une table DuckDB nommée donnees.
-
-Trouve la question phare : la question la plus importante qu'on puisse se poser sur ce fichier. Jamais sur le nombre de lignes, et sans supposer de cause.
-Pour y répondre, écris une ou deux requêtes SQL (deux seulement si la question a deux parties), et pour chacune le graphique à dessiner.
-Règles pour les requêtes :
-- DuckDB, uniquement SELECT, sur la table donnees ; noms de colonnes exacts entre guillemets doubles ; seulement les colonnes utiles.
-- Le résultat a deux colonnes : la première pour l'axe x, la seconde pour la valeur.
-- Arrondis les valeurs à 2 décimales et exclus les lignes où la colonne de l'axe x est vide.
-- Pour une évolution sur des dates, regroupe par mois avec strftime(colonne, '%Y-%m'), ou par année avec strftime(colonne, '%Y') si les dates couvrent plus de 4 ans. Garde toutes les périodes : on ne coupe jamais une évolution.
-- Pour un classement de plus de 20 éléments, garde les 10 premiers et les 10 derniers (jamais pour une évolution).
-- Pour une mesure qui ne s'additionne pas (prix, taux, moyenne, valeur par habitant), utilise la moyenne.
-- Le titre d'une évolution indique la période couverte et l'unité de temps.
-Pour chaque graphique : "titre" (clair pour quelqu'un qui n'est pas du domaine), "type" ("barres" ou "courbe"), "libelle_x", "libelle_y" (noms d'axes courts en français, sans format technique comme YYYY-MM), "sql".
-Ajoute "pistes" : une ou deux phrases, sans chiffre, qui proposent au data analyst d'autres analyses qu'il pourrait faire lui-même.
-
-Réponds uniquement en JSON : {"question_phare": "...", "graphiques": [{"titre": "...", "type": "...", "libelle_x": "...", "libelle_y": "...", "sql": "..."}], "pistes": ["..."]}"""
-
-PROMPT_CORRIGER = """Ta requête SQL (DuckDB, table donnees) n'a pas pu être utilisée. Voici la raison. Corrige-la.
-Réponds uniquement en JSON : {"sql": "..."}"""
+def verifier_sens(df: pd.DataFrame, proposition: dict, titre: str) -> tuple[dict, list]:
+    """Rend {colonne: {sens, libelle, unite, description, principale}} et la liste des avis refusés (avec la raison)."""
+    proposes = {c.get("nom"): c for c in proposition.get("colonnes") or [] if isinstance(c, dict)}
+    final, refus = {}, []
+    for c in df.columns:
+        s, p = df[c], proposes.get(c) or {}
+        sens = p.get("sens") if p.get("sens") in SENS else None
+        numerique = pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s)
+        uniques, non_vides = s.nunique(), s.notna().sum()
+        raison = None
+        if sens in ("quantite", "mesure", "pourcentage") and not numerique:
+            raison = "la colonne ne contient pas que des nombres"
+        elif sens == "pourcentage" and not (s.min() >= 0 and s.max() <= 100):
+            raison = "un pourcentage doit être entre 0 et 100"
+        elif sens == "annee" and not (numerique and s.dropna().between(1000, 2200).all() and (s.dropna() % 1 == 0).all()):
+            raison = "une année doit être un nombre entier entre 1000 et 2200"
+        elif sens == "date" and not pd.api.types.is_datetime64_any_dtype(s):
+            raison = "la colonne n'a pas pu être lue comme des dates"
+        elif sens == "categorie" and (uniques < 2 or uniques > 50 or uniques > non_vides * 0.5):
+            raison = "une catégorie doit revenir sur plusieurs lignes (2 à 50 groupes)"
+        elif sens == "identifiant" and non_vides and uniques < non_vides * 0.9:
+            raison = "un identifiant doit être presque unique sur chaque ligne"
+        if uniques <= 1:
+            sens, raison = "ignorer", None   # une colonne constante n'apprend rien
+        if raison or sens is None:
+            if raison:
+                refus.append(f"Colonne '{c}' : sens « {p.get('sens')} » refusé ({raison}).")
+            sens = "mesure" if numerique else ("categorie" if 2 <= uniques <= 50 and uniques <= non_vides * 0.5 else "ignorer")
+        final[c] = {"sens": sens, "libelle": str(p.get("libelle") or c).strip(), "unite": str(p.get("unite") or "").strip(),
+                    "description": str(p.get("description") or "").strip()}
+    # Une monnaie n'est acceptée comme unité que si le fichier lui-même en parle (nom de colonne, valeurs, titre)
+    for c, v in final.items():
+        if v["unite"] and DEVISES.search(v["unite"]):
+            trace = (c + " " + titre + " " + " ".join(df[c].dropna().astype(str).head(50))).lower()
+            if not any(m.lower() in trace for m in DEVISES.findall(v["unite"])):
+                refus.append(f"Colonne '{c}' : unité « {v['unite']} » refusée (aucune monnaie n'apparaît dans le fichier).")
+                v["unite"] = ""
+    # Les colonnes principales doivent être des nombres
+    for c in proposition.get("principales") or []:
+        if c in final and final[c]["sens"] in ("quantite", "mesure", "pourcentage"):
+            final[c]["principale"] = True
+        elif c in final:
+            refus.append(f"Colonne '{c}' proposée comme principale, refusée (ce n'est pas une colonne de nombres).")
+    return final, refus
 
 
-def _periode_lisible(v) -> str:
-    m = re.match(r"^(\d{4})-(\d{2})", str(v))
-    return f"{MOIS[int(m.group(2)) - 1]} {m.group(1)}" if m else str(v)
+def rang_corr(a: pd.Series, b: pd.Series) -> float:
+    """Corrélation de Spearman (sur les rangs) : mesure si deux colonnes montent ou descendent ensemble."""
+    return float(a.rank().reset_index(drop=True).corr(b.rank().reset_index(drop=True)))
 
 
-def _en_mois(valeurs: list) -> list | None:
-    """« 2011-04 » ou « 2011 » → numéro de mois (pour mesurer les écarts) ; None si ce ne sont pas des périodes."""
-    mois = []
-    for v in valeurs:
-        m = re.match(r"^(\d{4})(?:-(\d{2}))?$", str(v).strip())
-        if not m:
-            return None
-        mois.append(int(m.group(1)) * 12 + int(m.group(2) or 1))
-    return mois if mois == sorted(mois) else None
-
-
-def _probleme_resultat(res: dict, type_graphique: str) -> str | None:
-    """Rend la raison pour laquelle un résultat n'est pas utilisable, sinon None."""
-    if not res["ok"]:
-        return res["erreur"]
-    lignes = [l for l in res["lignes"] if l and l[0] is not None]
-    if len(res["colonnes"]) < 2 or not lignes:
-        return "Le résultat doit avoir deux colonnes (x puis la valeur) et au moins une ligne."
-    if not all(isinstance(l[1], (int, float)) and not isinstance(l[1], bool) for l in lignes if l[1] is not None):
-        return "La deuxième colonne du résultat doit être un nombre."
-    periodes = _en_mois([l[0] for l in lignes])
-    if res["tronque"]:
-        if type_graphique == "courbe" or periodes:
-            # Une évolution trop longue est regroupée par année : elle n'est jamais coupée
-            return "Le résultat dépasse 50 lignes : regroupe les dates par année avec strftime(colonne, '%Y'). Ne coupe jamais une évolution."
-        return "Le résultat dépasse 50 lignes : regroupe davantage, ou garde les 10 premiers et les 10 derniers."
-    if periodes and len(periodes) > 2:
-        # Contrôle Python : une évolution ne doit pas sauter une grande partie de la période
-        ecarts = sorted(b - a for a, b in zip(periodes, periodes[1:]))
-        if ecarts[-1] > 12 and ecarts[-1] > 3 * ecarts[len(ecarts) // 2]:
-            return (f"Il manque {ecarts[-1] - 1} mois au milieu de l'évolution : garde toutes les périodes. "
-                    "Si le résultat est trop long, regroupe les dates par année avec strftime(colonne, '%Y').")
-    if type_graphique == "courbe" and len(lignes) > MAX_POINTS_DATES and re.match(r"^\d{4}-\d{2}-\d{2}", str(lignes[0][0])):
-        return "Trop de points jour par jour : regroupe les dates par mois avec strftime(colonne, '%Y-%m')."
-    return None
-
-
-def executer_graphique(chemin: str, graphique: dict, colonnes_utiles: list) -> dict | None:
-    """Exécute la requête d'Atlas ; en cas d'erreur, Atlas la corrige (MAX_ESSAIS au total)."""
-    sql, type_graphique = str(graphique.get("sql") or ""), graphique.get("type")
-    # Boucle : exécuter → vérifier le résultat → si problème, Atlas corrige la requête → réessayer
-    for essai in range(MAX_ESSAIS):
-        res = executer_requete(chemin, sql)  # exécution avec DuckDB
-        probleme = _probleme_resultat(res, type_graphique)
-        if not probleme:
-            graphique["sql"] = sql
-            return res
-        print(f"[ANALYSTE] Requête refusée (essai {essai + 1}) : {probleme}")
-        if essai == MAX_ESSAIS - 1:
-            break
-        correction = _appeler_analyste([  # en cas d'erreur, Atlas corrige (3 essais)
-            {"role": "system", "content": PROMPT_CORRIGER},
-            {"role": "user", "content": json.dumps({"sql": sql, "raison": probleme, "colonnes": colonnes_utiles},
-                                                   ensure_ascii=False)},
-        ], f"correction {essai + 1}")
-        sql = str(correction.get("sql") or "")
-    return None
-
-
-# ─── 5. Atlas écrit le texte, Python le contrôle ──────────────────────────────
-
-PROMPT_MESSAGE = """Tu es Atlas, data analyst. Tu reçois la question phare d'un jeu de données et les résultats calculés par Python sur tout le fichier. Ces chiffres sont exacts.
-Écris :
-- "reponse" : deux ou trois phrases qui répondent directement à la question phare.
-- "graphiques" : pour chaque graphique reçu, avec le même "id" : un "texte" de deux à quatre phrases qui disent ce que montre le graphique.
-- "chiffres_cles" : deux ou trois chiffres importants tirés des résultats, chacun avec "titre" (court), "valeur" (le chiffre, avec l'unité si elle est donnée) et "detail" (qui ou quand).
-- "noms_filtres" : pour chaque colonne de "filtres", un nom court en français qui dit ce qu'elle contient, en traduisant les noms anglais (ex. pour une colonne « sex » : « Sexe »).
-- "nom_mesure" : le nom court en français de la moyenne de la colonne donnée dans "mesure" (ex. « Prix moyen », « Consommation moyenne »).
-
-Règles :
-- Utilise seulement les chiffres des résultats. Tu peux les écrire avec moins de décimales si c'est plus lisible, en arrondissant selon la règle : 5 et plus vers le haut. N'écris pas de zéros inutiles après la virgule, ni « environ » ou « ~ ». Ne calcule rien toi-même.
-- Écris les nombres à la française : virgule pour les décimales, espace pour les milliers.
-- Écris l'unité seulement si "unite_mesure" est donnée. Aucune devise ni unité qui n'est pas dans le titre ou les colonnes.
-- Décris ce que montrent les chiffres, sans en donner les causes.
-- Ne compare que ce qui a été calculé.
-- Recopie les noms exactement comme dans les résultats, ou traduis-les fidèlement. Pour dire qui est le plus haut ou le plus bas, utilise "le_plus_haut" et "le_plus_bas" (et "debut" et "fin" pour une évolution), déjà repérés par Python.
-- Jamais le nombre de lignes du fichier.
-
-Réponds uniquement en JSON : {"reponse": "...", "graphiques": [{"id": "g1", "texte": "..."}], "chiffres_cles": [{"titre": "...", "valeur": "...", "detail": "..."}], "noms_filtres": {"colonne": "Nom lisible"}, "nom_mesure": "..."}"""
-
-MOTS_DE_CAUSE = (r"\b(influenc\w*|impact\w*|détermin\w*|facteur\w*|à cause|en raison|reflèt\w*|refl[eè]te\w*|"
-                 r"expliqu\w*|entraîn\w*|provoqu\w*|due?s? à|culturel\w*|législati\w*|coût de la vie)\b")
-REMPLACEMENTS_QUESTION = {r"\bexpliquent\b": "vont de pair avec", r"\bexplique\b": "va de pair avec",
-                          r"\bdéterminent\b": "vont de pair avec", r"\bdétermine\b": "va de pair avec",
-                          r"\bl['’]influence\b": "le lien", r"\bl['’]impact\b": "le lien", r"\bimpact\b": "lien", r"\bfacteurs\b": "caractéristiques",
-                          r"\bfacteur\b": "caractéristique", r"\binfluencent\b": "vont de pair avec",
-                          r"\binfluence\b": "va de pair avec", r"\bimpactent\b": "vont de pair avec",
-                          r"\bimpacte\b": "va de pair avec", r"\bQuels caractéristiques\b": "Quelles caractéristiques"}
-
-
-def nombres_du_texte(texte: str) -> list:
-    trouves = []
-    for m in re.finditer(r"(?<![\w.])(?:[-+‑−]?\d{1,3}(?:[   ]\d{3})+(?:[.,]\d+)?|[-+‑−]?\d+(?:[.,]\d+)?)", texte):
-        s = (m.group(0).replace(" ", "").replace(" ", "").replace(" ", "").replace(",", ".")
-             .replace("‑", "-").replace("−", "-").lstrip("+"))
-        try:
-            trouves.append((m.group(0), float(s)))
-        except ValueError:
-            pass
-    return trouves
-
-
-def nombres_autorises(*sources) -> set:
-    """Tous les nombres présents dans les résultats (et leurs arrondis), les seuls qu'Atlas peut écrire."""
-    autorises = set()
-
-    def parcourir(x):
-        if isinstance(x, bool):
-            return
-        if isinstance(x, (int, float)):
-            for d in (0, 1, 2):
-                autorises.add(round(float(x), d)); autorises.add(round(abs(float(x)), d))
-        elif isinstance(x, str):
-            for _, v in nombres_du_texte(x):
-                autorises.add(v)
-        elif isinstance(x, dict):
-            for v in x.values():
-                parcourir(v)
-        elif isinstance(x, (list, tuple)):
-            for v in x:
-                parcourir(v)
-    for s in sources:
-        parcourir(s)
-    return autorises
-
-
-def _inconnus(texte: str, autorises: set) -> list:
-    return sorted({brut for brut, v in nombres_du_texte(texte)
-                   if not any(abs(v - a) <= max(0.051, abs(a) * 0.0005) for a in autorises)})
-
-
-def _textes(msg: dict) -> str:
-    morceaux = [msg["reponse"]] + [g["texte"] for g in msg["graphiques"]]
-    morceaux += [f"{k['titre']} {k['valeur']} {k['detail']}" for k in msg["chiffres_cles"]]
-    return " ".join(morceaux)
-
-
-def _normaliser(msg) -> dict:
-    """Atlas ne renvoie pas toujours exactement la forme demandée : on la remet d'aplomb."""
-    msg = msg if isinstance(msg, dict) else {}
-    graphiques = [g for g in (msg.get("graphiques") or []) if isinstance(g, dict)]
-    cles = [k if isinstance(k, dict) else {"titre": str(k)} for k in (msg.get("chiffres_cles") or [])]
-    return {
-        "reponse": str(msg.get("reponse") or ""),
-        "graphiques": [{"id": str(g.get("id")), "texte": str(g.get("texte") or "")} for g in graphiques],
-        "chiffres_cles": [{"titre": str(k.get("titre") or ""), "valeur": str(k.get("valeur") or ""),
-                           "detail": str(k.get("detail") or "")} for k in cles][:3],
-    }
-
-
-def _phrase_acceptable(phrase: str, autorises: set) -> bool:
-    return not _inconnus(phrase, autorises) and not re.search(MOTS_DE_CAUSE, phrase, re.I)
-
-
-def neutraliser(texte: str) -> str:
-    """« l'impact du nombre d'escales sur le prix » → « le lien entre le nombre d'escales et le prix »."""
-    articles = {"du": "le ", "de la": "la ", "des": "les ", "de l'": "l'", "de": "", "d'": ""}
-    texte = re.sub(r"\b(?:l['’]|un |une )?(?:impact|influence|effet)s? (du|de la|des|de l['’]|de|d['’])\s?(.+?) sur ",
-                   lambda m: f"le lien entre {articles[m.group(1).replace('’', "'")]}{m.group(2)} et ", texte, flags=re.I)
-    for motif, neutre in REMPLACEMENTS_QUESTION.items():
-        texte = re.sub(motif, neutre, texte, flags=re.I)
-    return texte
-
-
-def sans_cause(textes: list[str]) -> list[str]:
+def simplifier(df: pd.DataFrame, sens: dict) -> list:
     """
-    Les phrases qui supposent une cause (« influence », « impact »…) sont reformulées par Atlas (petit modèle,
-    un seul appel), en gardant le sens. Si la reformulation échoue, le code remplace lui-même les mots.
+    Règles universelles contre les répétitions :
+    - deux colonnes de nombres presque identiques (corrélation ≥ 0,95) : on garde la première (ex. les bornes d'un intervalle) ;
+    - une colonne de groupes qui se déduit entièrement de la date (ex. « dernière année : oui/non ») : ignorée ;
+    - deux colonnes de groupes qui se correspondent une à une (un code et son nom) : on garde la plus lisible.
     """
-    a_revoir = [i for i, x in enumerate(textes) if re.search(MOTS_DE_CAUSE, x, re.I)]
-    if not a_revoir:
-        return textes
-    resultat = list(textes)
-    try:
-        reponse = completion_avec_secours(
-            messages=[{"role": "system", "content": (
-                "Reformule chaque phrase en français correct sans supposer de cause : remplace les idées d'influence, "
-                "d'impact ou d'explication par « va de pair avec », « est lié à » ou « le lien entre … et … ». "
-                "Garde le même sens, la même longueur et les mêmes noms. Aucun chiffre ajouté. "
-                'Réponds uniquement en JSON : {"phrases": ["...", "..."]} dans le même ordre.')},
-                {"role": "user", "content": json.dumps({"phrases": [textes[i] for i in a_revoir]}, ensure_ascii=False)}],
-            response_format={"type": "json_object"}, temperature=0.1, max_tokens=800, timeout=30)
-        contenu = reponse.choices[0].message.content or ""
-        nouvelles = json.loads(contenu[contenu.find("{"): contenu.rfind("}") + 1]).get("phrases") or []
-        for i, nouvelle in zip(a_revoir, nouvelles):
-            chiffres_avant = {v for _, v in nombres_du_texte(textes[i])}
-            if isinstance(nouvelle, str) and nouvelle.strip() and {v for _, v in nombres_du_texte(nouvelle)} <= chiffres_avant:
-                resultat[i] = nouvelle.strip()
-    except Exception as e:
-        print(f"[ANALYSTE] Reformulation impossible : {str(e)[:150]}")
-    return [neutraliser(x) if re.search(MOTS_DE_CAUSE, x, re.I) else x for x in resultat]
-
-
-def _filtrer(texte: str, autorises: set) -> str:
-    """Dernier filet : une phrase qui garde un nombre inventé ou une cause non prouvée est retirée."""
-    phrases = re.split(r"(?<=[.!?])\s+", texte.strip())
-    return " ".join(p for p in phrases if p and _phrase_acceptable(p, autorises))
-
-
-def _sans_zeros_inutiles(texte: str) -> str:
-    """3,00 → 3 ; 25,00 % → 25 % ; 12,50 → 12,5 ; et pas de « ~ » devant un nombre."""
-    texte = re.sub(r"~\s*(?=\d)", "", texte)
-    texte = re.sub(r"(\d),00(?!\d)", r"\1", texte)
-    return re.sub(r"(\d,\d)0(?!\d)", r"\1", texte)
-
-
-def _reperes(graphique: dict) -> dict:
-    """Python repère lui-même le plus haut, le plus bas, le début et la fin : Atlas n'a qu'à les recopier."""
-    lignes = [l for l in graphique["resultat"]["lignes"] if isinstance(l[1], (int, float))]
-    if not lignes:
-        return {}
-    haut, bas = max(lignes, key=lambda l: l[1]), min(lignes, key=lambda l: l[1])
-    reperes = {"le_plus_haut": haut[:2], "le_plus_bas": bas[:2]}
-    if graphique["type"] == "courbe":
-        reperes.update({"debut": lignes[0][:2], "fin": lignes[-1][:2]})
-    return reperes
-
-
-def ecrire_message(question: str, graphiques: list, unite: str | None, reference: str, filtres: list,
-                   mesure: dict | None = None) -> dict:
-    """Atlas écrit le texte ; Python refuse les chiffres inventés et les causes (2 réécritures), puis nettoie."""
-    # 1. Atlas reçoit la question, les résultats exacts et les repères (le plus haut, le plus bas…)
-    entree = json.dumps({"question_phare": question, "unite_mesure": unite, "mesure": mesure,
-                         "filtres": [f["colonne"] for f in filtres],
-                         "graphiques": [{"id": g["id"], "titre": g["titre"], "colonnes": g["resultat"]["colonnes"],
-                                         "lignes": g["resultat"]["lignes"], **_reperes(g)} for g in graphiques]},
-                        ensure_ascii=False, default=str)
-    # 2. Les seuls nombres qu'Atlas a le droit d'écrire : ceux des résultats
-    autorises = nombres_autorises([g["resultat"]["lignes"] for g in graphiques])
-    messages = [{"role": "system", "content": PROMPT_MESSAGE}, {"role": "user", "content": entree}]
-    brut = _appeler_analyste(messages, "texte")
-    noms_filtres = brut.get("noms_filtres") if isinstance(brut.get("noms_filtres"), dict) else {}
-    msg = _normaliser(brut)
-    # 3. Contrôle : un nombre inventé ou un mot de cause → Atlas réécrit (2 fois au maximum)
-    for essai in range(2):
-        faux = _inconnus(_textes(msg), autorises)  # chiffres absents des résultats ?
-        causes = sorted({m.group(0).lower() for m in re.finditer(MOTS_DE_CAUSE, _textes(msg), re.I)})  # mots de cause ? → Atlas réécrit
-        if not faux and not causes:
-            break
-        print(f"[ANALYSTE] Texte refusé : nombres absents {faux}, mots de cause {causes} → Atlas réécrit")
-        msg = _normaliser(_appeler_analyste(messages + [{"role": "user", "content":
-            f"Ton texte a été refusé. Nombres absents des résultats : {faux}. Mots de cause interdits : {causes}. "
-            "Réécris sans eux : uniquement les chiffres des résultats, et décris sans expliquer les causes."}],
-            f"texte corrigé {essai + 1}"))
-
-    # 4. Nettoyage final de chaque texte : phrases fautives retirées, zéros inutiles, devises inventées
-    def net(t):
-        return retirer_devises_inventees(_sans_zeros_inutiles(_filtrer(t, autorises)), reference)
-    msg["reponse"] = net(msg["reponse"])
-    for g in msg["graphiques"]:
-        g["texte"] = net(g["texte"])
-    cles = []
-    for k in msg["chiffres_cles"]:
-        if not _phrase_acceptable(f"{k['valeur']} {k['detail']}", autorises):
+    notes = []
+    nombres = [c for c, v in sens.items() if v["sens"] in ("quantite", "mesure", "pourcentage")]
+    ordre = [c for c in nombres if sens[c].get("principale")] + [c for c in nombres if not sens[c].get("principale")]
+    for i, a in enumerate(ordre):
+        if sens[a]["sens"] == "ignorer":
             continue
-        detail = re.sub(r",?\s*\(?\d[\d\s ]*lignes?\)?", "", k["detail"]).strip(" ,")
-        # Les noms des repères de Python (le_plus_haut…) ne doivent pas apparaître tels quels
-        for cle, mots in {"le_plus_haut": "le plus haut", "le_plus_bas": "le plus bas", "debut": "début", "fin": "fin"}.items():
-            detail = re.sub(rf"\b{cle}\b", mots, detail)
-        cles.append({"titre": net(k["titre"]), "valeur": net(k["valeur"]), "detail": net(detail)})
-    msg["chiffres_cles"] = cles
-    msg["noms_filtres"] = {str(k): str(v).strip()[:40] for k, v in noms_filtres.items() if str(v).strip()}
-    msg["nom_mesure"] = net(str(brut.get("nom_mesure") or "")).strip()[:40]
-    return msg
+        for b in ordre[i + 1:]:
+            if sens[b]["sens"] == "ignorer":
+                continue
+            d = df[[a, b]].dropna()
+            if len(d) >= 20 and abs(rang_corr(d[a], d[b])) >= 0.95:
+                sens[b]["sens"] = "ignorer"
+                notes.append(f"'{b}' suit presque exactement '{a}' (même information) : seule '{a}' est analysée.")
+    groupes = [c for c, v in sens.items() if v["sens"] == "categorie"]
+    dates = [c for c, v in sens.items() if v["sens"] in ("date", "annee")]
+    for g in groupes:
+        for t in dates:
+            d = df[[g, t]].dropna()
+            if len(d) and d.groupby(t)[g].nunique().max() == 1 and d[t].nunique() > d[g].nunique():
+                sens[g]["sens"] = "ignorer"
+                notes.append(f"'{g}' se déduit entièrement de '{t}' (même information que la date) : ignorée.")
+                break
+    groupes = [c for c in groupes if sens[c]["sens"] == "categorie"]
+    for i, a in enumerate(groupes):
+        for b in groupes[i + 1:]:
+            if sens[a]["sens"] != "categorie" or sens[b]["sens"] != "categorie":
+                continue
+            d = df[[a, b]].dropna().astype(str)
+            if d.groupby(a)[b].nunique().max() == 1 and d.groupby(b)[a].nunique().max() == 1:
+                lisible, code = (a, b) if d[a].str.len().mean() >= d[b].str.len().mean() else (b, a)
+                sens[code]["sens"] = "ignorer"
+                notes.append(f"'{code}' et '{lisible}' se correspondent une à une (un code et son nom) : seule '{lisible}' est gardée.")
+    return notes
 
 
-# ─── Le dashboard complet ─────────────────────────────────────────────────────
+# ═══ 3. Les analyses : une règle = un calcul + un titre + un graphique ════════
+
+def q(nom: str) -> str:
+    return '"' + str(nom).replace('"', '""') + '"'
+
+
+def nb(v, d: int = 2) -> str:
+    """Un nombre écrit à la française, sans décimales inutiles ; les très grands nombres en millions ou milliards."""
+    if v is None:
+        return "—"
+    if abs(v) >= 1e9:
+        return f"{v / 1e9:,.1f} milliards".replace(",", " ").replace(".", ",")
+    if abs(v) >= 1e7:
+        return f"{v / 1e6:,.1f} millions".replace(",", " ").replace(".", ",")
+    texte = f"{v:,.{d}f}".replace(",", " ").replace(".", ",")
+    return texte.rstrip("0").rstrip(",") if "," in texte else texte
+
+
+def de(mot: str) -> str:
+    """« de » ou « d' » devant le mot (de livres, d'observations)."""
+    return "d'" + mot if mot[:1].lower() in "aeiouyhéèêàâîôû" else "de " + mot
+
+
+class Calculateur:
+    """Exécute les calculs de notation sur le fichier chargé une seule fois en mémoire (DuckDB, table donnees)."""
+
+    def __init__(self, df: pd.DataFrame):
+        self.con = duckdb.connect()
+        self.con.register("donnees", df)
+
+    def __call__(self, sql: str) -> list:
+        lignes = self.con.execute(sql).fetchall()
+        return [[float(v) if isinstance(v, (int, float, np.integer, np.floating)) and not isinstance(v, bool)
+                 else (None if v is None else str(v)) for v in l] for l in lignes]
+
+    def fermer(self):
+        self.con.close()
+
+
+def analyses_possibles(df: pd.DataFrame, sens: dict, une_ligne: dict, date_principale: str | None, executer) -> list:
+    """Toutes les analyses permises par le sens des colonnes, chacune notée par Python entre 0 et 1."""
+    col = lambda s: [c for c, v in sens.items() if v["sens"] == s]
+    lib = lambda c: sens[c]["libelle"]
+    quantites, mesures, pourcentages = col("quantite"), col("mesure"), col("pourcentage")
+    categories, noms = col("categorie"), col("nom")
+    temps = [date_principale] if date_principale else (col("annee") + col("date"))[:1]
+    nombres = quantites + mesures + pourcentages
+    plur, sing = une_ligne.get("pluriel") or "lignes", une_ligne.get("singulier") or "ligne"
+    analyses = []
+
+    def ajouter(**a):
+        a["score"] = round(min(a["score"], 1), 3)
+        analyses.append(a)
+
+    def valeur(c):
+        """Le calcul qui résume une colonne de nombres, et son nom : une somme pour une quantité, une moyenne sinon."""
+        if c is None:
+            return "COUNT(*)", f"Nombre {de(plur)}"
+        if sens[c]["sens"] == "quantite":
+            return f"SUM({q(c)})", f"{lib(c)[:1].upper() + lib(c)[1:]} (total)"
+        return f"AVG({q(c)})", f"{lib(c)[:1].upper() + lib(c)[1:]} (moyenne)"
+
+    def variantes(c):
+        """Pour une quantité : le total et la moyenne par ligne ; pour le reste : la moyenne."""
+        v = [(c, *valeur(c))]
+        if c is not None and sens[c]["sens"] == "quantite":
+            v.append((c, f"AVG({q(c)})", f"{lib(c)[:1].upper() + lib(c)[1:]} (moyenne par {sing})"))
+        return v
+
+    def comme_le_comptage(res, sql_compte):
+        """Un total par groupe qui suit le nombre de lignes du groupe n'apprend rien de plus que le comptage."""
+        compte = dict((r[0], r[1]) for r in executer(sql_compte))
+        paires = [(r[1], compte.get(r[0])) for r in res if r[1] is not None and compte.get(r[0])]
+        if len(paires) < 3:
+            return False
+        return abs(pd.Series([p[0] for p in paires]).corr(pd.Series([p[1] for p in paires]))) >= 0.8
+
+    # ── Chiffres clés : le nombre de lignes, puis un chiffre par colonne de nombres ──
+    ajouter(type="kpi", score=1.0, titre=f"Nombre {de(plur)}", sql="SELECT COUNT(*) AS valeur FROM donnees", unite="", colonnes=[])
+    for c in nombres:
+        expr, titre = valeur(c)
+        ajouter(type="kpi", score=0.5 - 0.01 * nombres.index(c), titre=titre, sql=f"SELECT {expr} AS valeur FROM donnees",
+                unite=sens[c]["unite"], colonnes=[c])
+
+    # ── Évolution dans le temps (courbe), sur la date principale seulement ──
+    for t in temps:
+        if sens[t]["sens"] == "date":
+            axe, nb_periodes = f"CAST(year({q(t)}) AS VARCHAR)", df[t].dt.year.nunique()
+        else:
+            axe, nb_periodes = f"CAST(CAST({q(t)} AS INTEGER) AS VARCHAR)", df[t].nunique()
+        if nb_periodes < 3:
+            continue
+        sql_compte = f"SELECT {axe} AS x, COUNT(*) FROM donnees WHERE {q(t)} IS NOT NULL GROUP BY x"
+        # Une période avec très peu de lignes (année incomplète, années anciennes isolées) donne une moyenne
+        # ou un total trompeur : retirée si elle a moins de 5 lignes ou moins du quart de la période habituelle
+        comptes = dict(executer(sql_compte))
+        seuil = max(MIN_LIGNES_MOYENNE, 0.25 * float(np.median(list(comptes.values()))))
+        petites = sorted(x for x, n_ in comptes.items() if n_ < seuil)
+        garde = (f" AND {axe} NOT IN ({', '.join(repr(x) for x in petites)})") if petites else ""
+        note = (f"{len(petites)} période(s) retirée(s) car elles ont trop peu de lignes (moins de {nb(seuil, 0)}) : "
+                + ", ".join(petites[:6]) + (" …" if len(petites) > 6 else "")) if petites else ""
+        for c, expr, titre_val in [v for c in [None] + nombres for v in variantes(c)]:
+            sql = (f"SELECT {axe} AS x, {expr} AS y FROM donnees WHERE {q(t)} IS NOT NULL"
+                   + (f" AND {q(c)} IS NOT NULL" if c else "") + garde + " GROUP BY x ORDER BY x")
+            res = executer(sql)
+            ys = [r[1] for r in res if r[1] is not None]
+            if len(ys) < 3:
+                continue
+            variation = (max(ys) - min(ys)) / (abs(np.mean(ys)) or 1)
+            if variation < 0.01:
+                continue   # une courbe plate n'apprend rien
+            rho = rang_corr(pd.Series(ys), pd.Series(range(len(ys))))
+            redite = expr.startswith("SUM") and comme_le_comptage(res, sql_compte)
+            ajouter(type="courbe", score=0.4 + 0.3 * abs(0 if np.isnan(rho) else rho) + 0.15 * min(1, variation) - (0.3 if redite else 0),
+                    titre=f"{titre_val} par {lib(t)}", sql=sql, libelle_x=lib(t), libelle_y=titre_val,
+                    unite=sens[c]["unite"] if c else "", colonnes=[t] + ([c] if c else []), note=note)
+
+    # ── Classement des groupes (barres) et répartition (anneau) ──
+    for g in categories:
+        k = df[g].nunique()
+        if pd.to_numeric(df[g].dropna().astype(str), errors="coerce").notna().all():
+            continue   # des groupes nommés par des nombres (jour, mois, code) ne se classent pas : leur ordre compte
+        sql_compte = f"SELECT CAST({q(g)} AS VARCHAR) AS x, COUNT(*) FROM donnees WHERE {q(g)} IS NOT NULL GROUP BY x"
+        for c, expr, titre_val in [v for c in [None] + nombres for v in variantes(c)]:
+            moyenne = expr.startswith("AVG")
+            sql = (f"SELECT CAST({q(g)} AS VARCHAR) AS x, {expr} AS y FROM donnees WHERE {q(g)} IS NOT NULL"
+                   + (f" AND {q(c)} IS NOT NULL" if c else "") + " GROUP BY x"
+                   + (f" HAVING COUNT(*) >= {MIN_LIGNES_MOYENNE}" if moyenne else "") + " ORDER BY y DESC LIMIT 12")
+            res = executer(sql)
+            if len(res) < 2:
+                continue
+            ys = np.array([r[1] for r in res if r[1] is not None], dtype=float)
+            if not moyenne:
+                parts = ys / ys.sum() if ys.sum() else ys
+                force = float(np.abs(parts - 1 / len(parts)).sum() / 2)   # écart à une répartition égale
+            else:
+                d = df[[g, c]].dropna()
+                total = ((d[c] - d[c].mean()) ** 2).sum()
+                inter = d.groupby(g)[c].apply(lambda s: len(s) * (s.mean() - d[c].mean()) ** 2).sum()
+                force = min(1, 4 * float(inter / total)) if total else 0   # part de la variation expliquée par le groupe
+            redite = c is not None and not moyenne and comme_le_comptage(res, sql_compte)
+            score = 0.35 + 0.45 * force - (0.3 if redite else 0)
+            commun = dict(sql=sql, libelle_x=lib(g), libelle_y=titre_val, unite=sens[c]["unite"] if c else "",
+                          colonnes=[g] + ([c] if c else []))
+            if 2 <= k <= 6 and not moyenne:
+                ajouter(type="anneau", score=score - 0.02, titre=f"Répartition : {titre_val[0].lower() + titre_val[1:]} par {lib(g)}", **commun)
+            else:
+                ajouter(type="barres", score=score, titre=f"{titre_val} par {lib(g)}", **commun)
+
+    # ── Les 10 premiers (classement des lignes par leur nom) ──
+    for nm in noms[:1]:
+        unique = df[nm].nunique() >= 0.9 * df[nm].notna().sum()
+        for c in quantites + mesures:
+            if unique:
+                sql = f"SELECT CAST({q(nm)} AS VARCHAR) AS x, {q(c)} AS y FROM donnees WHERE {q(c)} IS NOT NULL ORDER BY y DESC LIMIT 10"
+                titre = f"Les 10 {plur} en tête : {lib(c)}"
+            else:   # le même nom sur plusieurs lignes (ex. un pays chaque année) : on regroupe par nom
+                expr, tv = valeur(c)
+                sql = f"SELECT CAST({q(nm)} AS VARCHAR) AS x, {expr} AS y FROM donnees WHERE {q(c)} IS NOT NULL GROUP BY x ORDER BY y DESC LIMIT 10"
+                titre = f"Les 10 premiers ({lib(nm)}) : {tv[0].lower() + tv[1:]}"
+            res = executer(sql)
+            if len(res) < 3:
+                continue
+            onzieme = executer(sql.replace("LIMIT 10", "LIMIT 1 OFFSET 10"))
+            if onzieme and onzieme[0][1] == res[-1][1]:
+                continue   # égalité à la 10e place : le « top 10 » serait tiré au hasard parmi les ex æquo
+            moyenne = df[c].mean()
+            force = min(1, (res[0][1] / moyenne - 1) / 5) if moyenne else 0
+            ajouter(type="barres_horizontales", score=0.4 + 0.3 * max(force, 0), titre=titre, sql=sql,
+                    libelle_x=lib(nm), libelle_y=lib(c), unite=sens[c]["unite"], colonnes=[nm, c])
+
+    # ── Lien entre deux colonnes de nombres (nuage) ──
+    for i, a in enumerate(nombres):
+        for b in nombres[i + 1:]:
+            d = df[[a, b]].dropna()
+            if len(d) < 20:
+                continue
+            r = rang_corr(d[a], d[b])
+            if np.isnan(r) or abs(r) < 0.3:
+                continue
+            sql = f"SELECT {q(a)} AS x, {q(b)} AS y FROM donnees WHERE {q(a)} IS NOT NULL AND {q(b)} IS NOT NULL"
+            ajouter(type="nuage", score=0.3 + 0.5 * abs(r), titre=f"{lib(b)[:1].upper() + lib(b)[1:]} selon {lib(a)}", sql=sql,
+                    libelle_x=lib(a), libelle_y=lib(b), unite="", r=round(float(r), 2), colonnes=[a, b], limite=POINTS_NUAGE)
+    return analyses
+
+
+def choisir(analyses: list, principales: list) -> tuple[list, list]:
+    """
+    Python choisit seul, par la note. Les colonnes principales d'Atlas ne font qu'AJOUTER :
+    chacune reçoit son chiffre clé et un graphique si Python ne l'avait pas déjà retenue ; elles ne retirent jamais rien.
+    """
+    tries = sorted([a for a in analyses if a["type"] == "kpi"], key=lambda a: -a["score"])
+    kpis = [tries[0]] + [a for a in tries if a["colonnes"] and a["colonnes"][0] in principales][:MAX_KPI - 1]
+    kpis += [a for a in tries if a not in kpis][:max(0, 3 - len(kpis))]   # au moins 3 chiffres clés
+    graphes, vus = [], set()
+    candidats = sorted([a for a in analyses if a["type"] != "kpi"], key=lambda a: -a["score"])
+    # 1er passage : le meilleur graphique de chaque type ; 2e passage : on complète par note
+    for passage in (1, 2):
+        for a in candidats:
+            cle = tuple(sorted(a.get("colonnes", [])))
+            if len(graphes) == MAX_GRAPHIQUES or a in graphes or cle in vus:
+                continue
+            if passage == 1 and any(g["type"] == a["type"] for g in graphes):
+                continue
+            graphes.append(a)
+            vus.add(cle)
+    graphes.sort(key=lambda a: -a["score"])
+    # Ajout : une colonne principale absente des graphiques reçoit son meilleur graphique (de préférence son top 10)
+    for c in principales:
+        if any(c in g.get("colonnes", []) for g in graphes):
+            continue
+        siens = sorted([a for a in candidats if c in a.get("colonnes", []) and a not in graphes],
+                       key=lambda a: (a["type"] != "barres_horizontales", -a["score"]))
+        if siens:
+            graphes.append(siens[0])
+    return kpis, graphes
+
+
+# ═══ 4. Les phrases : Atlas rédige, Python vérifie chaque chiffre ═════════════
+
+def faits_graphique(g: dict) -> dict:
+    l = g["resultat"]["lignes"]
+    if not l:
+        return {}
+    if g["type"] == "courbe":
+        ys = [r[1] for r in l]
+        imax, imin = int(np.argmax(ys)), int(np.argmin(ys))
+        evolution = round((l[-1][1] / l[0][1] - 1) * 100, 1) if l[0][1] else None
+        return {"debut": l[0], "fin": l[-1], "plus_haut": l[imax], "plus_bas": l[imin],
+                "evolution_pct": evolution if evolution is not None and abs(evolution) <= 500 else None}
+    if g["type"] in ("barres", "barres_horizontales", "anneau"):
+        f = {"premier": l[0], "dernier": l[-1], "nombre_de_groupes": len(l)}
+        total = sum(r[1] for r in l if r[1])
+        if g["type"] == "anneau" and total:
+            f["parts_pct"] = {r[0]: round(r[1] / total * 100, 1) for r in l}
+        return f
+    if g["type"] == "nuage":
+        return {"correlation": g["r"], "force": "forte" if abs(g["r"]) >= 0.6 else "moyenne",
+                "sens": "positive" if g["r"] > 0 else "négative"}
+    return {}
+
+
+def phrase_modele(g: dict) -> str:
+    """La phrase toute faite, si Atlas ne répond pas ou se trompe."""
+    f = g["faits"]
+    if not f:
+        return ""
+    if g["type"] == "courbe":
+        return (f"De {f['debut'][0]} à {f['fin'][0]}, la valeur passe de {nb(f['debut'][1])} à {nb(f['fin'][1])} ; "
+                f"le plus haut est atteint en {f['plus_haut'][0]} ({nb(f['plus_haut'][1])}).")
+    if g["type"] in ("barres", "barres_horizontales", "anneau"):
+        return f"{f['premier'][0]} arrive en tête avec {nb(f['premier'][1])}, {f['dernier'][0]} ferme la marche avec {nb(f['dernier'][1])}."
+    if g["type"] == "nuage":
+        return (f"Les deux colonnes varient ensemble (lien {f['force']} et {f['sens']}, coefficient {nb(f['correlation'])}). "
+                "Un lien n'est pas une cause.")
+    return ""
+
+
+PROMPT_TEXTE = """Tu es Atlas. Tu rédiges les textes d'un dashboard, en français simple, pour un visiteur qui découvre les données.
+Tu reçois les chiffres clés et, pour chaque graphique, ses faits (déjà calculés). N'utilise QUE ces chiffres : n'en calcule et n'en invente aucun.
+Écris :
+- "question" : la question à laquelle le dashboard répond (une phrase, sans chiffre).
+- "phrases" : pour chaque graphique (par son id), une ou deux phrases qui disent ce qu'on y voit, avec ses chiffres.
+- "conclusion" : deux ou trois phrases qui relient les résultats.
+Écris les nombres à la française (virgule décimale : 4,58 ; espace entre les milliers : 1 173). N'ajoute aucune unité ni monnaie absente des chiffres clés.
+Ne parle jamais de cause : un lien entre deux colonnes s'écrit « va de pair avec », jamais « entraîne », « influence » ou « explique ».
+Réponds uniquement en JSON : {"question": "...", "phrases": {"g1": "..."}, "conclusion": "..."}"""
+
+
+def nombres_du_texte(t: str) -> list:
+    """Les nombres écrits dans un texte, avec leur nombre de décimales : [(valeur, décimales)]."""
+    sortie = []
+    for x in re.findall(r"\d+(?:[   ]\d{3}(?!\d))*(?:[.,]\d+)?", t):
+        x = re.sub(r"[   ]", "", x).replace(",", ".")
+        sortie.append((float(x), len(x.split(".")[1]) if "." in x else 0))
+    return sortie
+
+
+def nombres_permis(kpis: list, graphes: list) -> set:
+    """Tous les nombres que le texte a le droit de citer : les résultats, arrondis à 0, 1 ou 2 décimales, en milliers/millions/milliards."""
+    permis = {1.0, 2.0, 3.0, 10.0, 100.0}
+
+    def ajoute(v):
+        try:
+            v = abs(float(v))
+        except (TypeError, ValueError):
+            return
+        if np.isnan(v):
+            return
+        for div in (1, 1e3, 1e6, 1e9):
+            for d in (0, 1, 2):
+                permis.add(round(v / div, d))
+
+    def parcourir(o):
+        if isinstance(o, dict):
+            for v in o.values():
+                parcourir(v)
+        elif isinstance(o, list):
+            for v in o:
+                parcourir(v)
+        else:
+            ajoute(o)
+
+    parcourir([k["valeur"] for k in kpis])
+    for g in graphes:
+        if g["type"] != "nuage":
+            parcourir(g["resultat"]["lignes"])
+        parcourir(g["faits"])
+        permis.add(float(len(g["resultat"]["lignes"])))
+    return permis
+
+
+def arrondir(o):
+    if isinstance(o, float):
+        return round(o, 2) if abs(o) < 1000 else round(o)
+    if isinstance(o, list):
+        return [arrondir(x) for x in o]
+    if isinstance(o, dict):
+        return {k: arrondir(v) for k, v in o.items()}
+    return o
+
+
+def rediger(kpis: list, graphes: list, titre: str) -> dict:
+    """Atlas écrit la question, une phrase par graphique et la conclusion ; Python refuse tout texte faux."""
+    for g in graphes:
+        g["faits"] = faits_graphique(g)
+    permis = nombres_permis(kpis, graphes)
+    unites = " ".join([k["unite"] for k in kpis] + [g.get("unite", "") for g in graphes])
+
+    def problemes(t: str) -> list:
+        inventes = [n for n, d in nombres_du_texte(t) if round(n, min(d, 2)) not in permis]
+        devises = [m for m in DEVISES.findall(t) if m.lower() not in unites.lower()]
+        return inventes + devises + CAUSE.findall(t)
+
+    entree = arrondir({"titre_du_jeu": titre,
+                       "chiffres_cles": [{"titre": k["titre"], "valeur": k["valeur"], "unite": k["unite"]} for k in kpis],
+                       "graphiques": [{"id": g["id"], "titre": g["titre"], "type": g["type"], "faits": g["faits"]} for g in graphes]})
+    texte = None
+    for essai in range(2):
+        try:
+            texte = _appeler_analyste([{"role": "system", "content": PROMPT_TEXTE},
+                                       {"role": "user", "content": json.dumps(entree, ensure_ascii=False, default=str)}], "textes")
+        except Exception as e:
+            print(f"[ANALYSTE] Textes d'Atlas indisponibles : {str(e)[:200]}")
+            texte = None
+            break
+        tout = " ".join([str(texte.get("question", "")), str(texte.get("conclusion", ""))]
+                        + [str(v) for v in (texte.get("phrases") or {}).values()])
+        faux = problemes(tout)
+        if not faux:
+            break
+        print(f"[ANALYSTE] Textes refusés (essai {essai + 1}) : {faux}")
+        entree["attention"] = f"Ces nombres, unités ou mots ne sont pas permis, ne les écris pas : {faux}"
+    # Après deux essais, on garde seulement les morceaux justes, un par un (les autres sont remplacés ou retirés)
+    texte = texte or {}
+    for g in graphes:
+        p = str((texte.get("phrases") or {}).get(g["id"]) or "")
+        g["phrase"] = p if p and not problemes(p) else phrase_modele(g)
+    question = str(texte.get("question") or "")
+    conclusion = str(texte.get("conclusion") or "")
+    if not question or problemes(question):   # une question sûre, sans chiffre
+        question = "Que montrent ces données ? " + " ; ".join(g["titre"] for g in graphes[:2]) + "."
+    return {"question": question, "conclusion": conclusion if conclusion and not problemes(conclusion) else ""}
+
+
+# ═══ 5. Le dashboard complet ══════════════════════════════════════════════════
 
 def analyser_dataset(fiche: dict, chemin_propre: str) -> dict:
     """
     Construit le dashboard automatique, dans le format attendu par le site
     (comprehension, kpi, graphiques, filtres, conclusion), plus la description des colonnes.
     """
-    titre, description = fiche.get("titre") or "", fiche.get("description") or ""
+    titre = fiche.get("titre") or ""
     print(f"\n[ANALYSTE] ── Début de l'analyse : {titre or '(sans titre)'}")
-    # 0. Python lit le jeu propre en entier et résume chaque colonne (profil)
     df = pd.read_parquet(chemin_propre) if chemin_propre.endswith(".parquet") else pd.read_csv(chemin_propre)
-    profil = profiler(df)  # Python résume chaque colonne
-    reference = " ".join([titre, description] + [str(c) for c in df.columns])
 
-    # 1-2. Python donne les faits, Atlas décrit et choisit les colonnes
-    desc = decrire_colonnes(profil, titre, description)  # Atlas décrit et choisit les colonnes
-    gardees = [c["nom"] for c in desc["colonnes"] if c["gardee"]]
-    print(f"[ANALYSTE] Colonnes gardées par Atlas : {gardees}")
-    if not gardees:
-        raise ValueError("Aucune colonne utile pour une analyse.")
-    utiles = [dict(c, description=next(d["description"] for d in desc["colonnes"] if d["nom"] == c["nom"]))
-              for c in profil["colonnes"] if c["nom"] in gardees]
+    # 1. Atlas donne le sens des colonnes (un seul appel)
+    proposition = _appeler_analyste([
+        {"role": "system", "content": PROMPT_SENS.format(sens=", ".join(f'"{k}" ({v})' for k, v in SENS.items()))},
+        {"role": "user", "content": json.dumps({"titre_du_fichier": titre, "description": fiche.get("description") or "",
+                                                "nombre_de_lignes": len(df), "colonnes": resume_colonnes(df)},
+                                               ensure_ascii=False, default=str)},
+    ], "sens des colonnes")
 
-    # 3. Atlas : question phare et requêtes SQL
-    plan = _appeler_analyste([  # Atlas : question phare + SQL
-        {"role": "system", "content": PROMPT_PLAN},
-        {"role": "user", "content": json.dumps({"titre": titre, "description": desc["description_jeu"],
-                                                "colonnes_utiles": utiles}, ensure_ascii=False, default=str)},
-    ], "question phare et requêtes")
-    question = str(plan.get("question_phare") or "")
-    question = sans_cause([question])[0]  # pas de cause dans la question
-    print(f"[ANALYSTE] Question phare : {question}")
-
-    # 4. Python exécute (Atlas corrige en cas d'erreur)
-    graphiques = []
-    for i, g in enumerate([g for g in (plan.get("graphiques") or []) if isinstance(g, dict)][:MAX_GRAPHIQUES], 1):
-        res = executer_graphique(chemin_propre, g, gardees)  # Python exécute le SQL
-        if res is None:
-            continue
-        x, y = res["colonnes"][0], res["colonnes"][1]
-        res = mettre_en_forme_resultat({**res, "lignes": [l for l in res["lignes"] if l[0] is not None]}, x, None)
-        lignes = res["lignes"]
-        type_graphique = "courbe" if g.get("type") == "courbe" else "barres"
-        titre_g = str(g.get("titre") or question)
-        if type_graphique == "courbe" and lignes:
-            # La période du titre est écrite par Python d'après le résultat réel
-            titre_g = re.sub(r"\s*\([^)]*\)\s*$", "", titre_g) + \
-                f" ({_periode_lisible(lignes[0][0])} – {_periode_lisible(lignes[-1][0])})"
-        elif len(lignes) > 8 or max((len(str(l[0])) for l in lignes), default=0) > 14:
-            type_graphique = "barres_horizontales"   # beaucoup de groupes ou des noms longs
-        graphiques.append({
-            "id": f"g{i}", "titre": retirer_devises_inventees(titre_g, reference), "question": question,
-            "type": type_graphique, "x": x, "y": y, "serie": None,
-            "libelle_x": re.sub(r"\s*\((?:YYYY|AAAA|yyyy|aaaa)[^)]*\)", "", str(g.get("libelle_x") or x)).strip(),
-            "libelle_y": retirer_devises_inventees(str(g.get("libelle_y") or y), reference),
-            "libelle_serie": None, "effectif": None, "phrase": "", "sql": g["sql"], "resultat": res,
-        })
-    if not graphiques:
-        raise ValueError("Aucune requête de graphique n'a réussi.")
-
-    # Les filtres : des colonnes de groupes gardées par Atlas (2 à 15 valeurs)
-    filtres = []
-    for c in utiles:
-        # Un filtre n'a de sens que si ses valeurs reviennent sur plusieurs lignes
-        if c["type"] == "texte" and 2 <= c["valeurs_differentes"] <= 15 and c["valeurs_differentes"] <= profil["nb_lignes"] / 2:
-            valeurs = _valeurs_filtre(chemin_propre, c["nom"], [])
-            if valeurs:
-                filtres.append({"colonne": c["nom"], "valeurs": valeurs, "libelle": c["nom"]})
-        if len(filtres) == MAX_FILTRES:
+    # 2. Python vérifie ce sens, retire les répétitions et la date principale proposée
+    sens, refus = verifier_sens(df, proposition, titre)
+    notes = simplifier(df, sens)
+    date_p = proposition.get("date_principale")
+    if date_p not in sens or sens[date_p]["sens"] not in ("date", "annee"):
+        if date_p:
+            refus.append(f"Date principale '{date_p}' refusée (ce n'est pas une colonne de date ou d'année).")
+        date_p = None
+    une_ligne = proposition.get("une_ligne") if isinstance(proposition.get("une_ligne"), dict) else {}
+    # « une ligne = un pays » alors que les pays se répètent : une ligne n'est pas un pays
+    mot = str(une_ligne.get("singulier") or "").lower()
+    for c, v in sens.items():
+        if mot and v["sens"] in ("nom", "categorie") and mot in v["libelle"].lower() and df[c].nunique() < 0.9 * df[c].notna().sum():
+            refus.append(f"« Une ligne = un {mot} » refusé : la colonne '{c}' répète les mêmes valeurs.")
+            une_ligne = {"singulier": "ligne", "pluriel": "lignes"}
             break
+    for r in refus + notes:
+        print(f"[ANALYSTE] {r}")
 
-    # Une colonne de dates donne un filtre par mois (colonne calculée « mois », comme dans Power BI)
-    colonnes_calculees = []
-    date = next((c["nom"] for c in utiles if c["type"] == "date"), None)
-    if date and len(filtres) < MAX_FILTRES + 1:
-        calcul = {"nom": "mois", "expression": 'strftime("' + date.replace('"', '""') + '", \'%Y-%m\')',
-                  "explication": f"Le mois de la colonne {date}"}
-        valeurs = _valeurs_filtre(chemin_propre, "mois", [calcul]) if "mois" not in df.columns else None
+    # 3-4. Python teste toutes les analyses, les note et choisit
+    calc = Calculateur(df)
+    try:
+        analyses = analyses_possibles(df, sens, une_ligne, date_p, calc)
+    finally:
+        calc.fermer()
+    principales = [c for c, v in sens.items() if v.get("principale") and v["sens"] != "ignorer"]
+    kpis, graphes = choisir(analyses, principales)
+    print(f"[ANALYSTE] {len(analyses)} analyses testées, {len(kpis)} chiffres clés et {len(graphes)} graphiques gardés")
+
+    # Les résultats affichés sont calculés par le même moteur que les filtres (requetes.py), sur le fichier propre
+    kpi = []
+    for i, k in enumerate(kpis):
+        r = executer_requete(chemin_propre, k["sql"])
+        if not r["ok"] or not r["lignes"]:
+            continue
+        colonne = k["colonnes"][0] if k["colonnes"] else None
+        kpi.append({"id": f"k{i}", "titre": k["titre"], "valeur": r["lignes"][0][0], "format": "nombre", "unite": k["unite"],
+                    "sql": k["sql"], "colonne": colonne, "sans_base": colonne is None,
+                    **base_du_kpi(chemin_propre, colonne, None, [])})
+    graphiques = []
+    for g in graphes:
+        r = executer_requete(chemin_propre, g["sql"], limite=g.get("limite"))
+        if not r["ok"] or len(r["lignes"]) < 2:
+            print(f"[ANALYSTE] Graphique écarté ({g['titre']}) : {r.get('erreur', 'trop peu de lignes')}")
+            continue
+        graphiques.append({"id": f"g{len(graphiques) + 1}", "type": g["type"], "titre": g["titre"],
+                           "x": "x", "y": "y", "serie": None, "effectif": None,
+                           "libelle_x": g["libelle_x"], "libelle_y": g["libelle_y"], "libelle_serie": None,
+                           "unite": g["unite"], "note": g.get("note", ""), "r": g.get("r"), "limite": g.get("limite"),
+                           "sql": g["sql"], "resultat": mettre_en_forme_resultat(r, "x", None) if g["type"] != "nuage" else r,
+                           "phrase": ""})
+    if not graphiques:
+        raise ValueError("Aucun graphique n'a pu être calculé sur ce fichier.")
+
+    # 5. Les filtres : les colonnes de groupes (2 à 15 valeurs), puis le mois si la date principale est une vraie date
+    filtres, colonnes_calculees = [], []
+    for c, v in sens.items():
+        if v["sens"] == "categorie" and len(filtres) < MAX_FILTRES:
+            valeurs = _valeurs_filtre(chemin_propre, c, [])
+            if valeurs:
+                filtres.append({"colonne": c, "valeurs": valeurs, "libelle": v["libelle"]})
+    if date_p and sens[date_p]["sens"] == "date" and "mois" not in df.columns:
+        calcul = {"nom": "mois", "expression": f"strftime({q(date_p)}, '%Y-%m')", "explication": f"Le mois de la colonne {date_p}"}
+        valeurs = _valeurs_filtre(chemin_propre, "mois", [calcul])
         if valeurs:
             colonnes_calculees.append(calcul)
             filtres.insert(0, {"colonne": "mois", "valeurs": valeurs, "libelle": "Mois"})
 
-    # 5. Atlas écrit le texte, Python le contrôle
-    mesure_moyenne = next(({"colonne": c["nom"], "description": c["description"]} for c in desc["colonnes"]
-                           if c["nom"] == desc["mesure_principale"]), None)
-    msg = ecrire_message(question, graphiques, desc["unite_mesure"], reference, filtres, mesure_moyenne)  # Atlas écrit, Python contrôle
-    textes = {g["id"]: g["texte"] for g in msg["graphiques"]}
+    # 6. Atlas rédige, Python contrôle
+    textes = rediger(kpi, graphiques, titre)
     for g in graphiques:
-        g["phrase"] = textes.get(g["id"], "")
+        g.pop("faits", None)
 
-    for f in filtres:
-        if f["colonne"] != "mois":
-            f["libelle"] = msg["noms_filtres"].get(f["colonne"], f["colonne"])
-
-    # Un indicateur calculé par Python et recalculé à chaque filtre : la moyenne de la mesure
-    kpi = []
-    mesure = desc["mesure_principale"]
-    if mesure in gardees and pd.api.types.is_numeric_dtype(df[mesure]):
-        sql = f'SELECT ROUND(AVG("{mesure.replace(chr(34), chr(34) * 2)}"), 2) AS valeur FROM donnees'
-        r = executer_requete(chemin_propre, sql, None, colonnes_calculees)
-        if r["ok"] and r["lignes"] and isinstance(r["lignes"][0][0], (int, float)):
-            kpi.append({"id": "k0", "titre": msg["nom_mesure"] or f"Moyenne de {mesure}", "format": "nombre",
-                        "unite": desc["unite_mesure"] or "", "valeur": r["lignes"][0][0], "sql": sql,
-                        "colonne": mesure, "sans_base": True})
-
-    # 6. Les pistes pour le data analyst (sans chiffre, sans cause), puis le dashboard complet à enregistrer
-    pistes = [p for p in (plan.get("pistes") or []) if isinstance(p, str) and p.strip() and not nombres_du_texte(p)][:2]
-    pistes = [p for p in sans_cause(pistes) if not re.search(MOTS_DE_CAUSE, p, re.I)]
     dashboard = {
-        "version": 2,
-        "comprehension": {"question_centrale": question, "sujet": desc["description_jeu"],
-                          "colonne_principale": desc["mesure_principale"]},
-        "description": {"description_jeu": desc["description_jeu"], "colonnes": desc["colonnes"]},
+        "version": 3,
+        "comprehension": {"question_centrale": textes["question"], "sujet": str(proposition.get("description_jeu") or ""),
+                          "colonne_principale": ", ".join(principales)},
+        "description": {"description_jeu": str(proposition.get("description_jeu") or ""),
+                        "colonnes": [{"nom": c, "gardee": v["sens"] != "ignorer", "sens": v["sens"], "libelle": v["libelle"],
+                                      "description": v["description"]} for c, v in sens.items()]},
+        "verifications": refus + notes,
         "colonnes_calculees": colonnes_calculees,
-        # La moyenne recalculée à chaque filtre, puis les chiffres clés d'Atlas (contrôlés), avec les vrais noms
-        "kpi": kpi + [{"id": f"k{i}", "titre": k["titre"], "valeur": k["valeur"], "detail": k["detail"], "texte": True}
-                      for i, k in enumerate(msg["chiffres_cles"][:2 if kpi else 3], 1)],
+        "kpi": kpi,
         "graphiques": graphiques,
         "filtres": filtres,
-        "conclusion": msg["reponse"],
-        "pistes": pistes,
+        "conclusion": textes["conclusion"],
+        "pistes": [],
         "effectif_min": 0,
     }
-    print(f"[ANALYSTE] ✓ Dashboard prêt : {len(graphiques)} graphique(s), {len(dashboard['kpi'])} chiffre(s) clé(s), "
-          f"{len(filtres)} filtre(s)")
+    print(f"[ANALYSTE] ✓ Dashboard prêt : {len(graphiques)} graphique(s), {len(kpi)} chiffre(s) clé(s), {len(filtres)} filtre(s)")
     return dashboard

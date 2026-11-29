@@ -643,10 +643,10 @@ async def suggerer(fichier: UploadFile = File(...)):
 def filtrer_dashboard(requete: RequeteFiltre):
     """
     Recalcule les KPI et les graphiques du dashboard pour les filtres choisis par le visiteur.
-    On relance les requêtes déjà écrites par Atlas : l'IA n'est PAS appelée, donc aucun token.
+    On relance les calculs déjà enregistrés (écrits par Python) : l'IA n'est PAS appelée, donc aucun token.
     (Fonction non async : FastAPI l'exécute à part, sans bloquer le reste du serveur.)
     """
-    # 1. Lire le dashboard enregistré : il contient les requêtes SQL écrites par Atlas
+    # 1. Lire le dashboard enregistré : il contient les requêtes SQL de chaque KPI et graphique
     res = supabase.table("dashboards").select("statut, contenu, chemin_propre") \
         .eq("jeu_de_donnees_id", requete.jeu_id).maybe_single().execute()
     if not res or not res.data or res.data.get("statut") != "termine" or not res.data.get("contenu"):
@@ -671,7 +671,7 @@ def filtrer_dashboard(requete: RequeteFiltre):
 
     graphiques = []
     for g in contenu.get("graphiques") or []:
-        r = executer_requete(chemin, g["sql"], filtres, colonnes_calculees)
+        r = executer_requete(chemin, g["sql"], filtres, colonnes_calculees, limite=g.get("limite"))
         resultat = mettre_en_forme_resultat(r, g["x"], g.get("serie")) if r["ok"] else None
         graphiques.append({"id": g["id"], "resultat": _nettoyer_nan(resultat) if resultat else None})
 

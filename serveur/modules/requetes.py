@@ -154,7 +154,7 @@ def _charger(con, chemin: str, filtres: dict | None, colonnes_calculees: list | 
 
 
 def executer_requete(chemin: str, sql: str, filtres: dict | None = None,
-                     colonnes_calculees: list | None = None) -> dict:
+                     colonnes_calculees: list | None = None, limite: int | None = None) -> dict:
     """
     Exécute une requête de lecture sur le jeu de données propre.
 
@@ -163,6 +163,7 @@ def executer_requete(chemin: str, sql: str, filtres: dict | None = None,
     filtres : facultatif, ex. {"region": "southeast"} ou {"region": ["southeast", "northwest"]}
               (on peut aussi filtrer sur une colonne calculée, ex. {"categorie_imc": "Obésité"})
     colonnes_calculees : facultatif, ex. [{"nom": "categorie_imc", "expression": "CASE WHEN … END"}]
+    limite  : facultatif, nombre maximum de lignes rendues (LIMITE_LIGNES par défaut, 500 au plus : un nuage de points)
 
     Rend {"ok": True, "colonnes": [...], "lignes": [[...], ...], "tronque": bool}
     ou   {"ok": False, "erreur": "message"}.
@@ -185,14 +186,15 @@ def executer_requete(chemin: str, sql: str, filtres: dict | None = None,
 
         # 4. Exécuter la requête : LIMITE_LIGNES + 1 lignes au plus (la ligne en plus dit si le résultat est coupé)
         minuteur.start()
-        curseur = con.execute(f"SELECT * FROM ({requete}) AS resultat LIMIT {LIMITE_LIGNES + 1}")  # exécution limitée en lignes
+        maximum = min(int(limite), 500) if limite else LIMITE_LIGNES
+        curseur = con.execute(f"SELECT * FROM ({requete}) AS resultat LIMIT {maximum + 1}")  # exécution limitée en lignes
         noms = [d[0] for d in curseur.description]
         lignes = curseur.fetchall()
         minuteur.cancel()
 
         # 5. Rendre le résultat en valeurs JSON (dates en texte, NaN → null)
-        tronque = len(lignes) > LIMITE_LIGNES
-        lignes = [[_valeur_json(v) for v in ligne] for ligne in lignes[:LIMITE_LIGNES]]
+        tronque = len(lignes) > maximum
+        lignes = [[_valeur_json(v) for v in ligne] for ligne in lignes[:maximum]]
         return {"ok": True, "colonnes": noms, "lignes": lignes, "tronque": tronque}
 
     except duckdb.InterruptException:
