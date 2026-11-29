@@ -312,6 +312,80 @@ def construire_contexte(jeu_id: str) -> str:
 
 # ─── Suggestion de titre, description et catégorie (appelée à l'upload) ────────
 
+def _faits_fichier(chemin: str, nom_fichier: str) -> dict:
+    """
+    Python lit TOUT le fichier et donne des faits sûrs : nombre de lignes et de colonnes, et pour chaque colonne
+    son type, ses valeurs les plus fréquentes, son minimum et son maximum. Les années de chaque colonne de dates
+    servent ensuite à vérifier la description d'Atlas.
+    """
+    from modules.inspecteur import lire_fichier, proportion_de_dates, convertir_en_dates, SEUIL_DATES
+    df = lire_fichier(chemin, nom_fichier)
+    colonnes, annees = [], {}
+    for c in df.columns:
+        s = df[c]
+        info = {"nom": str(c), "valeurs_differentes": int(s.nunique()), "cases_vides": int(s.isna().sum())}
+        ans = None
+        if pd.api.types.is_numeric_dtype(s) and s.notna().any():
+            info.update(type="nombre", min=_simple(s.min()), max=_simple(s.max()))
+            entiers = s.dropna()
+            if entiers.between(1000, 2200).all() and (entiers % 1 == 0).all():
+                ans = entiers.astype(int)
+        elif not pd.api.types.is_numeric_dtype(s) and proportion_de_dates(s) >= SEUIL_DATES:
+            d = convertir_en_dates(s).dropna()
+            info.update(type="date", min=str(d.min().date()) if len(d) else None, max=str(d.max().date()) if len(d) else None)
+            ans = d.dt.year
+        else:
+            info.update(type="texte", frequentes=[str(v)[:40] for v in s.dropna().astype(str).value_counts().head(5).index])
+        if ans is not None and len(ans):
+            annees[str(c)] = ans.value_counts(normalize=True).to_dict()
+        colonnes.append(info)
+    # Les nombres qu'une description peut citer : les tailles du fichier, le nombre de valeurs différentes
+    # de chaque colonne (188 pays), et les nombres écrits dans le fichier lui-même (« 15+ ans », noms de colonnes)
+    permis = {len(df), len(df.columns)} | {int(s.nunique()) for _, s in df.items()}
+    textes = " ".join([nom_fichier] + [str(c) for c in df.columns]
+                      + [str(v) for c in df.columns if not pd.api.types.is_numeric_dtype(df[c])
+                         for v in df[c].dropna().astype(str).value_counts().head(20).index])
+    permis |= {int(n) for n in re.findall(r"\d+", textes) if len(n) < 10}
+    return {"nb_lignes": len(df), "nb_colonnes": len(df.columns), "colonnes": colonnes, "annees": annees, "permis": permis}
+
+
+def _simple(v):
+    return v.item() if hasattr(v, "item") else v
+
+
+def _problemes_description(texte: str, faits: dict) -> list:
+    """
+    Les affirmations chiffrées de la description doivent être vraies dans les données (règles pour tous les fichiers) :
+    - une période « 2000-2011 » ou « de 2000 à 2011 » doit être la vraie période d'une colonne de dates ;
+    - une année seule (« publiés en 2023 ») doit concerner au moins 90 % des lignes d'une colonne de dates ;
+    - un autre nombre doit venir du fichier : nombre de lignes, de colonnes, de valeurs différentes d'une colonne,
+      ou nombre écrit dans le fichier lui-même.
+    """
+    problemes, annees = [], faits["annees"]
+    periodes = re.findall(r"\b(1\d{3}|2[01]\d{2})\s*(?:-|‑|–|—|à|au|et|jusqu['’](?:en|à))\s*(1\d{3}|2[01]\d{2})\b", texte)
+    vraies = {(min(a), max(a)) for a in annees.values() if a}
+    for debut, fin in periodes:
+        if (int(debut), int(fin)) not in vraies:
+            reelles = " ; ".join(f"colonne « {c} » : {min(a)}-{max(a)}" for c, a in annees.items() if a) or "aucune date dans le fichier"
+            problemes.append(f"période {debut}-{fin} fausse (vraies périodes, une par colonne de dates : {reelles} ; "
+                             "cite seulement la période de la colonne qui date ce que décrit chaque ligne)")
+    reste = re.sub(r"\b(1\d{3}|2[01]\d{2})\s*(?:-|‑|–|—|à|au|et|jusqu['’](?:en|à))\s*(1\d{3}|2[01]\d{2})\b", " ", texte)
+    for n in re.findall(r"\d+(?:[ \u202f\u00a0]\d{3})*", reste):
+        v = int(re.sub(r"\D", "", n))
+        if 1000 <= v <= 2200 and not re.search(r"[ \u202f\u00a0]", n):   # une année
+            if not any(parts.get(v, 0) >= 0.9 for parts in annees.values()):
+                problemes.append(f"l'année {v} ne concerne pas presque toutes les lignes")
+        elif v not in faits["permis"]:
+            problemes.append(f"le nombre {n} ne vient pas du fichier (lignes : {faits['nb_lignes']}, colonnes : {faits['nb_colonnes']})")
+    return problemes
+
+
+def _retirer_phrases_fausses(texte: str, faits: dict) -> str:
+    """Dernier recours : les phrases qui contiennent une affirmation chiffrée fausse sont retirées."""
+    phrases = re.split(r"(?<=[.!?])\s+", texte.strip())
+    return " ".join(p for p in phrases if not _problemes_description(p, faits)).strip()
+
+
 def suggerer(chemin: str, nom_fichier: str) -> dict:
     """Suggère un titre, une description et une catégorie pour un jeu de données."""
     print(f"\n[SUGGERER-AGENT] ── fichier={nom_fichier}")
@@ -327,10 +401,16 @@ def suggerer(chemin: str, nom_fichier: str) -> dict:
     except Exception as e:
         print(f"[SUGGERER-AGENT] ✗ Erreur récupération catégories : {e}")
 
-    # 2. Un échantillon du fichier (1 000 caractères au plus, pour économiser les tokens)
+    # 2. Un échantillon du fichier (4 000 caractères au plus) et les faits calculés par Python sur TOUT le fichier
     echantillon = _lire_echantillon(chemin, nom_fichier)
-    echantillon_court = echantillon[:1000]
-    print(f"[SUGGERER-AGENT] Échantillon envoyé ({len(echantillon_court)} chars)")
+    echantillon_court = echantillon[:4000]
+    try:
+        faits = _faits_fichier(chemin, nom_fichier)
+    except Exception as e:
+        print(f"[SUGGERER-AGENT] Faits du fichier indisponibles : {e}")
+        faits = None
+    faits_texte = json.dumps({k: v for k, v in faits.items() if k not in ("annees", "permis")}, ensure_ascii=False, default=str)[:6000] if faits else ""
+    print(f"[SUGGERER-AGENT] Échantillon envoyé ({len(echantillon_court)} chars) + faits Python ({len(faits_texte)} chars)")
 
     liste_cats = "\n".join([f"- id {c['id']} : {c['nom']}" for c in categories])
 
@@ -345,13 +425,15 @@ def suggerer(chemin: str, nom_fichier: str) -> dict:
                         "À partir d'un aperçu de fichier et d'une liste de catégories, "
                         "réponds UNIQUEMENT avec un objet JSON contenant exactement trois clés : "
                         "'titre' (string court et descriptif), "
-                        "'description' (2 phrases max résumant le contenu), "
+                        "'description' (2 ou 3 phrases : ce que contient le fichier, puis pourquoi il va dans cette catégorie), "
                         "'categorie_id' (entier, l'id de la catégorie existante la plus adaptée) "
                         "OU 'nouvelle_categorie' (string, un nom de catégorie court et précis) "
                         "si et seulement si AUCUNE catégorie existante ne correspond au contenu du fichier. "
                         "N'utilise 'nouvelle_categorie' qu'en dernier recours absolu. "
                         "N'ajoute jamais un pays, une ville, une période ou une source qui n'apparaît pas "
                         "dans le nom du fichier ou dans l'aperçu. "
+                        "Les chiffres de la description (nombre de lignes, période) viennent UNIQUEMENT des faits calculés sur tout le fichier : "
+                        "l'aperçu ne montre que quelques lignes. "
                         "Aucun texte avant ou après le JSON. "
                         "Le titre, la description et la nouvelle catégorie doivent TOUJOURS être rédigés en français."
                     ),
@@ -361,11 +443,12 @@ def suggerer(chemin: str, nom_fichier: str) -> dict:
                     "content": (
                         f"Fichier : '{nom_fichier}'\n\n"
                         f"Catégories disponibles :\n{liste_cats}\n\n"
-                        f"Aperçu du fichier :\n{echantillon_court}"
+                        f"Faits calculés par Python sur tout le fichier :\n{faits_texte}\n\n"
+                        f"Aperçu du fichier (quelques lignes seulement) :\n{echantillon_court}"
                     ),
                 },
             ],
-            max_tokens=600,
+            max_tokens=1500,
         )
 
         contenu = reponse.choices[0].message.content.strip()
@@ -379,6 +462,37 @@ def suggerer(chemin: str, nom_fichier: str) -> dict:
 
         resultat = json.loads(match.group())
         print(f"[SUGGERER-AGENT] ✓ JSON extrait : {resultat}")
+
+        # 5. Python vérifie les chiffres de la description dans les données (une période fausse, une année fausse…)
+        if faits and resultat.get("description"):
+            problemes = _problemes_description(str(resultat["description"]), faits)
+            if problemes:   # une seconde chance : Atlas corrige lui-même, avec les erreurs trouvées par Python
+                print(f"[SUGGERER-AGENT] Description à corriger : {problemes}")
+                try:
+                    correction = completion_avec_secours(messages=[
+                        {"role": "system", "content": "Corrige cette description de jeu de données : retire ou corrige les affirmations fausses "
+                                                      "signalées, sans rien inventer. 2 ou 3 phrases, en français. Réponds uniquement en JSON : {\"description\": \"...\"}"},
+                        {"role": "user", "content": json.dumps({"description": resultat["description"], "erreurs": problemes,
+                                                                "faits": json.loads(faits_texte) if faits_texte else {}}, ensure_ascii=False)[:8000]},
+                    ], max_tokens=1200)
+                    m = re.search(r"\{.*\}", correction.choices[0].message.content or "", re.DOTALL)
+                    if m and json.loads(m.group()).get("description"):
+                        resultat["description"] = str(json.loads(m.group())["description"])
+                except Exception as e:
+                    print(f"[SUGGERER-AGENT] Correction impossible : {str(e)[:150]}")
+                problemes = _problemes_description(str(resultat["description"]), faits)
+            if problemes:
+                print(f"[SUGGERER-AGENT] Description refusée : {problemes}")
+                resultat["description"] = _retirer_phrases_fausses(str(resultat["description"]), faits) \
+                    or f"Fichier de {faits['nb_lignes']} lignes et {faits['nb_colonnes']} colonnes."
+        # Le titre : une période fausse est retirée (« Divorces (2000-2011) » alors que les données vont jusqu'en 2015)
+        if faits and resultat.get("titre"):
+            titre = str(resultat["titre"])
+            for debut, fin in re.findall(r"\b(1\d{3}|2[01]\d{2})\s*(?:-|‑|–|—|à|au)\s*(1\d{3}|2[01]\d{2})\b", titre):
+                if _problemes_description(f"{debut}-{fin}", faits):
+                    titre = re.sub(rf"\s*[(\[]?\s*(?:de\s+)?{debut}\s*(?:-|‑|–|—|à|au)\s*{fin}\s*[)\]]?", "", titre).strip(" -–,")
+                    print(f"[SUGGERER-AGENT] Période {debut}-{fin} retirée du titre (fausse)")
+            resultat["titre"] = titre
 
         # Si le modèle a proposé une nouvelle catégorie, on l'insère dans Supabase
         if "nouvelle_categorie" in resultat and resultat["nouvelle_categorie"]:
