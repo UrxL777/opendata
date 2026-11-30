@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* Les polices : Inter pour le texte, Sora pour les titres (chargées dans index.html) */
+body { font-family: "Inter", "Segoe UI", system-ui, sans-serif; }
+h1, h2, h3 { font-family: "Sora", "Segoe UI", system-ui, sans-serif; letter-spacing: -0.02em; }
+
 /*
   ─── LES COULEURS DU SITE ─────────────────────────────────────────────────────
   Ce fichier a deux parties :
@@ -77,79 +81,105 @@
   --violet: #7c3aed;
   --violet-fonce: #6d28d9;
   --marron: #92400e;
+
+  /* La nouvelle identité d'OpenData : l'orange en couleur principale, le violet en second, sur un blanc chaud */
+  --orange-opendata: #e8621b;
+  --orange-opendata-fonce: #b9470d;
+  --orange-clair: #f39a62;
+  --orange-pale: #f7c3a3;
+  --orange-tres-pale: #ffe4d2;
+  --orange-creme: #fff1e7;
+  --peche: #fff6ef;
+  --violet-opendata: #6a46c2;
+  --violet-opendata-fonce: #4b2f96;
+  --violet-nuit: #3e2683;
+  --violet-doux: #b7a3ea;
+  --violet-tres-pale: #f2edfc;
+  --blanc-chaud: #faf7f4;
+  --sable-clair: #f3eee8;
+  --sable: #ece5dd;
+  --sable-fonce: #d9cfc4;
+  --encre: #1d1a16;
+  --brun-fonce: #2e2a25;
+  --brun-gris: #4a443c;
+  --taupe: #67615a;
+  --taupe-clair: #9a938a;
+  --vert-opendata: #23946a;
+  --ambre-doux: #f2a541;
+  --rouge-opendata: #d6453d;
 }
 
 /* ─── 2. LES USAGES : quelle couleur pour quelle partie du site ─────────────── */
 @theme static {
   /* Zones précises */
   --color-navbar: var(--blanc);                         /* fond de la barre de navigation */
-  --color-bouton-publier: var(--bleu-vif);              /* bouton « Publier sur OpenData » */
-  --color-bouton-publier-survol: var(--bleu-fonce);     /* le même bouton au survol de la souris */
-  --color-pied-de-page: var(--noir-bleute);             /* fond du pied de page */
-  --color-texte-pied-de-page: var(--gris-clair);        /* textes du pied de page */
-  --color-bordure-pied-de-page: var(--gris-anthracite); /* ligne de séparation du pied de page */
+  --color-bouton-publier: var(--orange-opendata);              /* bouton « Publier sur OpenData » */
+  --color-bouton-publier-survol: var(--orange-opendata-fonce);     /* le même bouton au survol de la souris */
+  --color-pied-de-page: var(--blanc-chaud);             /* fond du pied de page */
+  --color-texte-pied-de-page: var(--taupe);        /* textes du pied de page */
+  --color-bordure-pied-de-page: var(--sable); /* ligne de séparation du pied de page */
 
-  /* Couleur principale (le bleu d'OpenData) : boutons, liens, icônes */
-  --color-principal: var(--bleu-vif);
-  --color-principal-survol: var(--bleu-fonce);          /* boutons au survol */
-  --color-bleu-nuit: var(--bleu-nuit);                  /* pastille d'icône foncée */
-  --color-accent-doux: var(--bleu-ciel);                /* petits points animés, poignée au survol */
+  /* Couleur principale (l'orange d'OpenData) : boutons, liens, icônes */
+  --color-principal: var(--orange-opendata);
+  --color-principal-survol: var(--orange-opendata-fonce);          /* boutons au survol */
+  --color-bleu-nuit: var(--violet-opendata);                  /* pastille d'icône foncée */
+  --color-accent-doux: var(--orange-clair);                /* petits points animés, poignée au survol */
 
   /* Fonds */
   --color-fond: var(--blanc);                           /* cartes, fenêtres, panneaux */
-  --color-fond-doux: var(--blanc-casse);                /* fond de page, zones légèrement grisées */
-  --color-fond-gris: var(--gris-tres-clair);            /* étiquettes, boutons secondaires au survol */
-  --color-fond-gris-moyen: var(--gris-perle);           /* boutons désactivés, séparateurs épais */
-  --color-poignee: var(--gris-clair);                   /* petite barre pour tirer un panneau (mobile) */
-  --color-indicateur-saisie: var(--gris-moyen);         /* points « Atlas écrit… » */
-  --color-fond-bleu-clair: var(--bleu-tres-pale);       /* encadrés bleus (rapport de nettoyage…) */
-  --color-fond-bleu-pale: var(--bleu-pale);             /* survol des zones bleu clair */
+  --color-fond-doux: var(--blanc-chaud);                /* fond de page, zones légèrement grisées */
+  --color-fond-gris: var(--sable-clair);            /* étiquettes, boutons secondaires au survol */
+  --color-fond-gris-moyen: var(--sable);           /* boutons désactivés, séparateurs épais */
+  --color-poignee: var(--sable-fonce);                   /* petite barre pour tirer un panneau (mobile) */
+  --color-indicateur-saisie: var(--taupe-clair);         /* points « Atlas écrit… » */
+  --color-fond-bleu-clair: var(--orange-creme);       /* encadrés bleus (rapport de nettoyage…) */
+  --color-fond-bleu-pale: var(--orange-tres-pale);             /* survol des zones bleu clair */
   --color-fond-erreur: var(--rose-tres-pale);           /* encadré d'erreur */
   --color-fond-erreur-survol: var(--rose-pale);         /* encadré d'erreur au survol */
   --color-voile: var(--noir);                           /* voile sombre derrière une fenêtre (avec transparence) */
-  --color-degrade-debut: var(--bleu-tres-pale);         /* dégradé de l'accueil : couleur du haut */
+  --color-degrade-debut: var(--peche);         /* dégradé de l'accueil : couleur du haut */
   --color-degrade-fin: var(--blanc);                    /* dégradé de l'accueil : couleur du bas */
 
   /* Textes */
-  --color-texte-titre: var(--noir-bleute);              /* grands titres */
-  --color-texte: var(--gris-anthracite);                /* texte normal */
-  --color-texte-moyen: var(--gris-fonce);
-  --color-texte-secondaire: var(--gris-ardoise);
-  --color-texte-doux: var(--gris);                      /* textes d'explication */
-  --color-texte-discret: var(--gris-moyen);             /* petites indications, dates */
+  --color-texte-titre: var(--encre);              /* grands titres */
+  --color-texte: var(--brun-fonce);                /* texte normal */
+  --color-texte-moyen: var(--brun-gris);
+  --color-texte-secondaire: var(--brun-gris);
+  --color-texte-doux: var(--taupe);                      /* textes d'explication */
+  --color-texte-discret: var(--taupe-clair);             /* petites indications, dates */
   --color-texte-inverse: var(--blanc);                  /* texte sur un fond bleu ou sombre */
-  --color-texte-puce: var(--bleu-clair);                /* puces des listes bleues */
-  --color-texte-bleu-doux: var(--bleu-ciel);
-  --color-texte-bleu-vif: var(--bleu);
-  --color-texte-principal-fonce: var(--bleu-fonce);
-  --color-texte-bleu-fonce: var(--bleu-profond);
-  --color-texte-bleu-nuit: var(--bleu-nuit);
+  --color-texte-puce: var(--orange-clair);                /* puces des listes bleues */
+  --color-texte-bleu-doux: var(--orange-clair);
+  --color-texte-bleu-vif: var(--violet-opendata);
+  --color-texte-principal-fonce: var(--orange-opendata-fonce);
+  --color-texte-bleu-fonce: var(--violet-opendata-fonce);
+  --color-texte-bleu-nuit: var(--violet-nuit);
   --color-texte-erreur-vif: var(--rouge-vif);
   --color-texte-erreur: var(--rouge);
   --color-texte-erreur-fonce: var(--rouge-fonce);
   --color-texte-erreur-tres-fonce: var(--bordeaux);
 
   /* Bordures */
-  --color-bordure-legere: var(--gris-tres-clair);       /* séparations très discrètes */
-  --color-bordure: var(--gris-perle);                   /* bordure des cartes */
-  --color-bordure-champ: var(--gris-clair);             /* bordure des champs de formulaire */
-  --color-bordure-focus: var(--bleu);                   /* champ sélectionné */
-  --color-bordure-bleu-pale: var(--bleu-pale);
-  --color-bordure-bleu-clair: var(--bleu-glacier);
-  --color-bordure-bleu: var(--bleu-clair);
-  --color-bordure-bleu-doux: var(--bleu-ciel);
+  --color-bordure-legere: var(--sable-clair);       /* séparations très discrètes */
+  --color-bordure: var(--sable);                   /* bordure des cartes */
+  --color-bordure-champ: var(--sable-fonce);             /* bordure des champs de formulaire */
+  --color-bordure-focus: var(--violet-opendata);                   /* champ sélectionné */
+  --color-bordure-bleu-pale: var(--orange-tres-pale);
+  --color-bordure-bleu-clair: var(--orange-pale);
+  --color-bordure-bleu: var(--orange-clair);
+  --color-bordure-bleu-doux: var(--orange-clair);
   --color-bordure-erreur: var(--rose-clair);
   --color-bordure-erreur-forte: var(--saumon);
 
-  /* Graphiques des dashboards : le bleu d'OpenData en premier, puis des couleurs qui s'accordent avec lui.
+  /* Graphiques des dashboards : l'orange d'OpenData en premier, puis le violet et des couleurs qui s'accordent avec eux.
      Palette vérifiée : couleurs bien distinctes (aussi pour les daltoniens) et lisibles sur fond blanc. */
-  --color-graphique-1: var(--bleu-vif);
-  --color-graphique-2: var(--vert-d-eau);
-  --color-graphique-3: var(--violet);
-  --color-graphique-4: var(--ambre);
-  --color-graphique-5: var(--rose-framboise);
-  --color-graphique-6: var(--cyan);
-  --color-graphique-grille: var(--gris-tres-clair);     /* lignes de fond des graphiques */
+  --color-graphique-1: var(--orange-opendata);
+  --color-graphique-2: var(--violet-opendata);
+  --color-graphique-3: var(--ambre-doux);
+  --color-graphique-4: var(--vert-opendata);
+  --color-graphique-5: var(--violet-doux);
+  --color-graphique-6: var(--rouge-opendata);
+  --color-graphique-grille: var(--sable-clair);     /* lignes de fond des graphiques */
 }
 
 /* Graphiques : pas de cadre noir autour d'une barre après un clic */

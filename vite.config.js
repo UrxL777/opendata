@@ -14,7 +14,7 @@ export default defineConfig({
         name: 'OpenData',
         short_name: 'OpenData',
         description: 'Plateforme communautaire de partage et d\'exploration de données ouvertes',
-        theme_color: '#2563EB',
+        theme_color: '#e8621b',
         background_color: '#ffffff',
         display: 'standalone',
         start_url: '/',

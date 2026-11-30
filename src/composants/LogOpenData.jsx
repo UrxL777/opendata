@@ -1,9 +1,10 @@
 // ═══ LE LOGO D'OPENDATA (icône + nom), réutilisé dans le menu et le pied de page ═══
 
-export default function LogOpenData({ tailleIcone = 26, tailleTexte = '1.25rem', couleurTexte = '#111827', mode = 'clair', afficherTexte = true }) {
+export default function LogOpenData({ tailleIcone = 26, tailleTexte = '1.25rem', couleurTexte = '#1d1a16', mode = 'clair', afficherTexte = true }) {
+  // Le logo est orange (la couleur d'OpenData) ; en mode sombre, des oranges plus clairs
   const c = mode === 'sombre'
-    ? { anneau: '#60A5FA', barre1: '#93C5FD', barre2: '#BFDBFE', barre3: '#93C5FD' }
-    : { anneau: '#2563EB', barre1: '#BFDBFE', barre2: '#2563EB', barre3: '#60A5FA' }
+    ? { anneau: '#f39a62', barre1: '#f7c3a3', barre2: '#ffe4d2', barre3: '#f7c3a3' }
+    : { anneau: '#e8621b', barre1: '#f7c3a3', barre2: '#e8621b', barre3: '#f39a62' }
 
   return (
     <span style={{ display: 'inline-flex', alignItems: 'baseline' }}>
@@ -14,7 +15,7 @@ export default function LogOpenData({ tailleIcone = 26, tailleTexte = '1.25rem',
         <rect x="19.5" y="14.5" width="3.5" height="9.5" rx="1" fill={c.barre3} />
       </svg>
       {afficherTexte && (
-        <span style={{ fontWeight: 700, fontSize: tailleTexte, letterSpacing: '-0.02em', color: couleurTexte, lineHeight: 1 }}>
+        <span style={{ fontFamily: '"Sora", system-ui, sans-serif', fontWeight: 700, fontSize: tailleTexte, letterSpacing: '-0.02em', color: couleurTexte, lineHeight: 1 }}>
           penData
         </span>
       )}
