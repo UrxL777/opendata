@@ -5,6 +5,7 @@ import { MapPin, Phone, Mail } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { supabase } from '../supabase'
 import LogOpenData from './LogOpenData'
+import { ouvrirInstallation } from '../utilitaires/installation'
 
 // Recevoir les nouveautés par e-mail : l'adresse est enregistrée dans la table « abonnes » (Supabase).
 // La table n'accepte que l'ajout depuis le site (personne ne peut lire la liste) ; une adresse ne peut y être qu'une fois.
@@ -95,6 +96,7 @@ export default function PiedDePage() {
             <li><Link to="/" className="hover:text-principal">Accueil</Link></li>
             <li><Link to="/donnees" className="hover:text-principal">Données</Link></li>
             <li><Link to="/dashboards" className="hover:text-principal">Dashboards</Link></li>
+            <li><button type="button" onClick={ouvrirInstallation} className="hover:text-principal">Installer l’application</button></li>
           </ul>
         </div>
 

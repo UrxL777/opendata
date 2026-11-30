@@ -1,0 +1,6 @@
+# Les robots des moteurs de recherche (Google…) peuvent visiter tout le site
+User-agent: *
+Allow: /
+Disallow: /reinitialisation-mdp
+
+Sitemap: https://opendata-zeta.vercel.app/sitemap.xml
