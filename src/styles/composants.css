@@ -1,46 +1,19 @@
-/* ═══ STYLES DES COMPOSANTS ANIMÉS : animation de l'accueil, carrousel 3D, cartes ═══
+/* ═══ STYLES DES COMPOSANTS ANIMÉS : scène 3D d'Atlas (accueil), carrousel 3D, cartes ═══
    Les couleurs viennent de la palette d'index.css (var(--orange-opendata), var(--violet-opendata)…). */
 
-/* ── L'animation de l'accueil (scène de 600 × 400, mise à l'échelle par le composant) ── */
-.anim-boite { position: relative; width: 100%; aspect-ratio: 600 / 400; }
-.anim { position: absolute; left: 0; top: 0; width: 600px; height: 400px; transform-origin: 0 0; border-radius: 24px; background: #fff; box-shadow: 0 0 0 1px var(--sable), 0 30px 60px -40px rgba(80, 45, 20, .45); overflow: hidden; }
-.anim-etapes { position: absolute; left: 20px; top: 16px; display: flex; gap: 6px; }
-.anim-etapes span { font: 600 11px ui-monospace, Menlo, monospace; padding: 5px 10px; border-radius: 999px; background: var(--blanc-chaud); color: var(--taupe-clair); transition: background .3s, color .3s; }
-.anim-etapes span.on { background: var(--orange-opendata); color: #fff; }
-.tableau { position: absolute; left: 22px; top: 58px; width: 300px; }
-.at, .al { display: grid; grid-template-columns: 92px 70px 64px 44px; gap: 6px; font: 12px ui-monospace, Menlo, monospace; }
-.at span { color: var(--violet-opendata); font-weight: 600; padding: 6px 8px; background: var(--violet-tres-pale); border-radius: 7px; }
-.al-zone { position: relative; height: 250px; margin-top: 8px; }
-.al { position: absolute; left: 0; top: 0; }
-.al span { padding: 6px 8px; background: #fff; box-shadow: 0 0 0 1px var(--sable); border-radius: 7px; white-space: nowrap; overflow: hidden; color: var(--encre); }
-.al.faute span { background: #fdecea; color: var(--rouge-opendata); box-shadow: 0 0 0 1px #f6c9c5; }
-.al em { position: absolute; left: calc(100% + 8px); top: 5px; font: 600 10.5px ui-monospace, Menlo, monospace; font-style: normal; color: var(--rouge-opendata); white-space: nowrap; }
-.al .v { font-weight: 600; }
-.balayage { position: absolute; left: -6px; top: -4px; width: 26px; height: 300px; border-radius: 10px; background: linear-gradient(90deg, transparent, rgba(232, 98, 27, .28), transparent); box-shadow: 0 0 24px rgba(232, 98, 27, .35); opacity: 0; pointer-events: none; }
-.jeton { position: absolute; left: 0; top: 0; font: 600 12px ui-monospace, Menlo, monospace; color: #fff; background: var(--orange-opendata); border-radius: 7px; padding: 5px 8px; opacity: 0; }
-.moteur { position: absolute; left: 410px; top: 105px; width: 170px; height: 170px; opacity: 0; }
-.engrenage { position: absolute; inset: 0; width: 100%; height: 100%; }
-.moteur-texte { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 2px; }
-.moteur-texte .symboles { font: 600 12px ui-monospace, Menlo, monospace; color: var(--violet-opendata); }
-.moteur-texte b { font: 800 30px "Sora", system-ui, sans-serif; color: var(--orange-opendata); font-variant-numeric: tabular-nums; }
-.moteur-texte span:last-child { font-size: 11px; color: var(--taupe); }
-.tableau-dash { position: absolute; inset: 56px 20px 20px; display: grid; grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 78px 1fr; gap: 12px; opacity: 0; }
-.ad-kpi, .ad-panneau { border-radius: 14px; background: var(--blanc-chaud); padding: 10px 12px; }
-.ad-kpi b { display: block; font: 800 26px "Sora", system-ui, sans-serif; color: var(--orange-opendata); font-variant-numeric: tabular-nums; }
-.ad-kpi span, .ad-panneau h4 { font: 500 11.5px "Inter", system-ui, sans-serif; color: var(--taupe); margin: 0; letter-spacing: 0; }
-.ad-courbe { grid-column: 3; grid-row: 1; }
-.ad-courbe svg { width: 100%; height: 44px; }
-.ad-barres { grid-column: 1 / 3; grid-row: 2; display: flex; flex-direction: column; }
-.barres { flex: 1; display: flex; align-items: flex-end; gap: 14px; padding: 10px 6px 4px; }
-.ab { flex: 1; background: var(--orange-opendata); border-radius: 6px 6px 2px 2px; transform-origin: bottom; }
-.noms { display: flex; gap: 14px; padding-inline: 6px; font: 10px ui-monospace, Menlo, monospace; color: var(--taupe-clair); }
-.noms span { flex: 1; text-align: center; }
-.ad-anneau { grid-column: 3; grid-row: 2; display: flex; flex-direction: column; }
-.ad-anneau svg { flex: 1; width: 100%; }
-.anim.fixe .tableau, .anim.fixe .moteur, .anim.fixe .jeton { display: none; }
-.anim.fixe .tableau-dash { opacity: 1; }
-.anim.fixe .a-arc.a1 { stroke-dasharray: 128 220; }
-.anim.fixe .a-arc.a2 { stroke-dasharray: 62 220; }
+/* ── L'animation de l'accueil : Atlas en 3D (scène dessinée par sceneAtlas.js) ── */
+.scene-atlas { position: relative; width: 100%; max-width: 100%; aspect-ratio: 3 / 2; border-radius: 24px; overflow: hidden;
+  background: radial-gradient(60% 70% at 50% 40%, #3a2366 0%, #23143f 55%, #140b26 100%); box-shadow: 0 30px 60px -36px rgba(40, 20, 70, .7); }
+.scene-atlas canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.scene-atlas-etapes { position: absolute; left: 14px; top: 12px; display: flex; gap: 5px; flex-wrap: wrap; z-index: 1; }
+.scene-atlas-etapes span { font: 600 11px ui-monospace, Menlo, monospace; padding: 5px 9px; border-radius: 999px; background: rgba(255, 255, 255, .08); color: #b9a9e6; box-shadow: 0 0 0 1px rgba(185, 169, 230, .25); transition: background .3s, color .3s; }
+.scene-atlas-etapes span.on { background: var(--orange-opendata); color: #fff; box-shadow: 0 0 18px rgba(232, 98, 27, .6); }
+.scene-atlas-bulle { position: absolute; right: 14px; bottom: 14px; max-width: min(300px, 60%); margin: 0; padding: 9px 13px; z-index: 1; border-radius: 14px 14px 4px 14px;
+  background: rgba(255, 255, 255, .94); color: var(--encre); font: 500 13px/1.4 "Inter", system-ui, sans-serif; box-shadow: 0 10px 30px -10px rgba(0, 0, 0, .5), 0 0 0 1px rgba(106, 70, 194, .4); }
+.scene-atlas-bulle .qui { display: block; font: 700 10px ui-monospace, Menlo, monospace; color: var(--violet-opendata); letter-spacing: .06em; text-transform: uppercase; margin-bottom: 2px; }
+.scene-atlas-bulle b { color: var(--orange-opendata-fonce); }
+.scene-atlas-repli { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 32px; text-align: center; color: #e9e2fb; font: 500 16px/1.5 "Inter", system-ui, sans-serif; }
+@media (max-width: 520px) { .scene-atlas-etapes span { font-size: 9.5px; padding: 4px 7px; } .scene-atlas-bulle { font-size: 11.5px; max-width: 72%; } }
 
 /* ── Le carrousel 3D ── */
 .cf { position: relative; perspective: 1500px; overflow: hidden; touch-action: pan-y; cursor: grab; user-select: none; -webkit-user-select: none; outline-offset: 6px; }
@@ -92,4 +65,4 @@
 .bascule button { border: 0; background: none; padding: 9px 14px; font: 600 13.5px "Inter", system-ui, sans-serif; color: var(--taupe); cursor: pointer; }
 .bascule button.on { background: var(--encre); color: #fff; }
 
-@media (prefers-reduced-motion: reduce) { .anim-etapes span, .cf-points button, .cc-ouvrir { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .scene-atlas-etapes span, .cf-points button, .cc-ouvrir { transition: none; } }
