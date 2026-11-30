@@ -79,7 +79,10 @@ export default function Accueil() {
               Vos données, <span className="text-principal">rangées, calculées</span> et expliquées.
             </h1>
             <p className="text-texte-doux text-lg max-w-xl">
-              Déposez un fichier CSV, Excel ou JSON. OpenData le lit, le range et fait les calculs. Atlas vous explique le dashboard.
+              Déposez votre fichier CSV, Excel ou JSON : il est lu, nettoyé, analysé et transformé en dashboard avec Atlas, notre agent IA, qui vous l’explique et répond à vos questions.
+            </p>
+            <p className="text-sm text-texte-discret max-w-xl">
+              Vous avez modifié un fichier déjà publié ? Republiez-le simplement : la nouvelle version est reconnue automatiquement.
             </p>
           </div>
           <AnimationIntro />
