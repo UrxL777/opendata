@@ -6,62 +6,13 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { Search, ChartColumnBig, Loader2, Clock, CircleAlert } from 'lucide-react'
+import { Search } from 'lucide-react'
 import { supabase } from '../supabase'
 import Pagination from '../composants/Pagination'
 import Carrousel3D from '../composants/Carrousel3D'
 import { formaterKpi, MESSAGES_STATUT } from '../utilitaires/formatDashboard'
 
-const DASHBOARDS_PAR_PAGE = 10
-
-// Une carte de la galerie : la question centrale et les 3 premiers KPI du dashboard
-function CarteDashboard({ jeu, dashboard }) {
-  const pret = dashboard.statut === 'termine'
-  const IconeStatut = { en_attente: Clock, en_cours: Loader2, erreur: CircleAlert }[dashboard.statut] ?? Clock
-
-  return (
-    <Link
-      to={`/dashboards/${jeu.id}`}
-      className="bg-fond border border-bordure-legere rounded-2xl p-5 flex flex-col gap-3 shadow-sm hover:border-bordure-bleu hover:shadow-md transition"
-    >
-      <div className="flex gap-3">
-        <div className="bg-fond-bleu-clair p-2 rounded-xl shrink-0 h-fit">
-          <ChartColumnBig size={20} className="text-principal" />
-        </div>
-        <div>
-          <h3 className="font-bold text-texte-titre">{jeu.titre}</h3>
-          <div className="flex items-center gap-2 flex-wrap">
-            {jeu.categories && (
-              <span className="text-xs bg-fond-gris text-texte-secondaire px-2 py-0.5 rounded-full">{jeu.categories.nom}</span>
-            )}
-            {jeu.pseudo && (
-              <span className="text-xs text-texte-discret">par <span className="font-medium text-texte-secondaire">{jeu.pseudo}</span></span>
-            )}
-          </div>
-          {pret && dashboard.question && (
-            <p className="text-sm text-texte-doux mt-1">{dashboard.question}</p>
-          )}
-        </div>
-      </div>
-
-      {pret ? (
-        <div className="grid grid-cols-3 gap-2">
-          {(dashboard.kpi ?? []).slice(0, 3).map(k => (
-            <div key={k.id} className="bg-fond-bleu-clair rounded-xl px-3 py-2">
-              <p className="font-bold text-principal">{formaterKpi(k)}</p>
-              <p className="text-xs text-texte-doux line-clamp-2">{k.titre}</p>
-            </div>
-          ))}
-        </div>
-      ) : (
-        <div className="flex items-center gap-2 bg-fond-doux rounded-xl px-4 py-3 text-sm text-texte-secondaire">
-          <IconeStatut size={16} className={`text-principal shrink-0 ${dashboard.statut === 'en_cours' ? 'animate-spin' : ''}`} />
-          {MESSAGES_STATUT[dashboard.statut] ?? MESSAGES_STATUT.en_attente}
-        </div>
-      )}
-    </Link>
-  )
-}
+const DASHBOARDS_PAR_PAGE = 12
 
 // La carte d'un dashboard dans le carrousel : ses chiffres clés en haut, puis la catégorie, le titre et la question
 function CarteDashboardCarrousel({ jeu, dashboard }) {
@@ -173,8 +124,13 @@ export default function Dashboards() {
           rendreCarte={({ jeu, dashboard }) => <CarteDashboardCarrousel jeu={jeu} dashboard={dashboard} />} />
       ) : (
         <>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {cartesPage.map(({ jeu, dashboard }) => <CarteDashboard key={jeu.id} jeu={jeu} dashboard={dashboard} />)}
+          {/* La grille : les mêmes cartes que le carrousel, rangées en lignes */}
+          <div className="grille-cartes">
+            {cartesPage.map(({ jeu, dashboard }) => (
+              <Link key={jeu.id} to={`/dashboards/${jeu.id}`} aria-label={`Ouvrir le dashboard ${jeu.titre}`}>
+                <CarteDashboardCarrousel jeu={jeu} dashboard={dashboard} />
+              </Link>
+            ))}
           </div>
           <Pagination pageCourante={pageCourante} totalPages={totalPages} onChanger={setPageCourante} />
         </>

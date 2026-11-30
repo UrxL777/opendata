@@ -5,27 +5,20 @@
 //      la base filtre par catégorie (eq) et par titre (ilike)
 //   3. lire le nombre de lignes de chaque jeu dans son rapport de nettoyage (table analyses), sans nouvelle table
 //   4. filtre par format : un jeu s'affiche s'il a AU MOINS un fichier dans le format choisi
-//   5. affichage au choix : carrousel 3D, ou grille de 10 jeux par page (Pagination)
+//   5. affichage au choix : carrousel 3D, ou grille de 12 jeux par page (Pagination), avec les mêmes cartes
 
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Search } from 'lucide-react'
 import { supabase } from '../supabase'
-import { IconeCategorie } from '../utilitaires/iconeCategorie'
 import { couleursCategorie } from '../utilitaires/couleursCategories'
 import Pagination from '../composants/Pagination'
 import Carrousel3D from '../composants/Carrousel3D'
 
-const DATASETS_PAR_PAGE = 10
+const DATASETS_PAR_PAGE = 12
 // Les formats du filtre ; « XLSX » couvre aussi les anciens fichiers Excel (.xls)
 const FORMATS = { CSV: ['csv'], XLSX: ['xlsx', 'xls'], JSON: ['json'] }
 
-function formaterTaille(octets) {
-  if (!octets) return '—'
-  if (octets < 1024) return `${octets} o`
-  if (octets < 1024 * 1024) return `${(octets / 1024).toFixed(1)} Ko`
-  return `${(octets / 1024 / 1024).toFixed(1)} Mo`
-}
 const formatsDuJeu = (jeu) => [...new Set((jeu.fichiers ?? []).map((f) => String(f.format || '').toUpperCase()).filter(Boolean))]
 
 // La carte d'un jeu dans le carrousel : catégorie · formats, titre, description, lignes et téléchargements
@@ -153,41 +146,13 @@ export default function Donnees() {
             rendreCarte={(jeu) => <CarteJeuCarrousel jeu={jeu} lignes={lignesParJeu[jeu.id]} />} />
         ) : (
           <>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {jeuxPage.map((jeu) => {
-                const fichiers = jeu.fichiers ?? []
-                const tailleTotale = fichiers.reduce((acc, f) => acc + (f.taille ?? 0), 0)
-                const telechargementsTotaux = fichiers.reduce((acc, f) => acc + (f.telechargements ?? 0), 0)
-                return (
-                  <div key={jeu.id} className="bg-fond border border-bordure rounded-2xl p-5 flex flex-col gap-3 shadow-sm">
-                    <div className="flex gap-3">
-                      <div className="bg-fond-bleu-clair p-2 rounded-xl shrink-0 h-fit"><IconeCategorie taille={20} className="text-principal" /></div>
-                      <div className="min-w-0">
-                        <h3 className="font-bold text-texte-titre">{jeu.titre}</h3>
-                        {jeu.categories && <span className="text-xs bg-fond-gris text-texte-secondaire px-2 py-0.5 rounded-full">{jeu.categories.nom}</span>}
-                        {jeu.description && <p className="text-sm text-texte-doux mt-1 line-clamp-2">{jeu.description}</p>}
-                      </div>
-                    </div>
-                    {jeu.source && <p className="text-sm text-texte-doux"><span className="font-medium">Source :</span> {jeu.source}</p>}
-                    {fichiers.length > 0 && (
-                      <div className="flex flex-wrap gap-1">
-                        {formatsDuJeu(jeu).map((f) => <span key={f} className="text-xs bg-fond-bleu-clair text-principal-survol px-2 py-0.5 rounded font-medium">{f}</span>)}
-                      </div>
-                    )}
-                    {fichiers.length > 0 && (
-                      <div className="grid grid-cols-4 text-xs text-texte-doux gap-2">
-                        <div><p className="font-medium text-texte-moyen">Lignes</p><p>{lignesParJeu[jeu.id] != null ? Number(lignesParJeu[jeu.id]).toLocaleString('fr-FR') : '—'}</p></div>
-                        <div><p className="font-medium text-texte-moyen">Taille</p><p>{formaterTaille(tailleTotale)}</p></div>
-                        <div><p className="font-medium text-texte-moyen">Mis à jour le</p><p>{new Date(jeu.mis_a_jour_le ?? jeu.cree_le).toLocaleDateString('fr-FR')}</p></div>
-                        <div><p className="font-medium text-texte-moyen">Téléchargements</p><p>{telechargementsTotaux}</p></div>
-                      </div>
-                    )}
-                    <Link to={`/donnees/${jeu.id}`} className="block w-full text-center bg-principal hover:bg-principal-survol text-texte-inverse py-2.5 rounded-lg text-sm font-medium mt-auto">
-                      Voir le détail
-                    </Link>
-                  </div>
-                )
-              })}
+            {/* La grille : les mêmes cartes que le carrousel (mêmes couleurs, même design), rangées en lignes */}
+            <div className="grille-cartes">
+              {jeuxPage.map((jeu) => (
+                <Link key={jeu.id} to={`/donnees/${jeu.id}`} aria-label={`Ouvrir ${jeu.titre}`}>
+                  <CarteJeuCarrousel jeu={jeu} lignes={lignesParJeu[jeu.id]} />
+                </Link>
+              ))}
             </div>
             <Pagination pageCourante={pageCourante} totalPages={totalPages} onChanger={setPageCourante} />
           </>

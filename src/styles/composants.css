@@ -78,6 +78,15 @@
 .cc-texte h3 { font-size: 20px; }
 .cc-texte .cc-ouvrir { color: var(--violet-opendata); }
 
+/* La grille : les mêmes cartes que le carrousel, rangées en lignes */
+.grille-cartes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 20px; padding-block: 8px 4px; }
+.grille-cartes > a { display: block; border-radius: 24px; text-decoration: none; transition: transform .2s; }
+.grille-cartes > a:hover { transform: translateY(-4px); }
+.grille-cartes > a:focus-visible { outline: 3px solid var(--violet-opendata); outline-offset: 3px; }
+.grille-cartes .cc { height: 340px; box-shadow: 0 20px 40px -30px rgba(60, 35, 15, .45), 0 0 0 1px rgba(0, 0, 0, .04); }
+.grille-cartes .cc-ouvrir { opacity: 1; }
+.grille-cartes .cc.cc-dash { height: auto; min-height: 340px; }
+
 /* Le choix Carrousel / Grille */
 .bascule { display: inline-flex; border-radius: 12px; box-shadow: 0 0 0 1px var(--sable); overflow: hidden; background: #fff; }
 .bascule button { border: 0; background: none; padding: 9px 14px; font: 600 13.5px "Inter", system-ui, sans-serif; color: var(--taupe); cursor: pointer; }
