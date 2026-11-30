@@ -1,7 +1,8 @@
 // ═══ LE MESSAGE D'ACCUEIL : OPENDATA PEUT S'INSTALLER SANS PASSER PAR UN STORE (application PWA) ═══
 // Démarche :
-//   1. à la première visite, sur ordinateur comme sur téléphone, une fenêtre s'ouvre au milieu de l'écran ;
-//      cliquer à côté ne la ferme pas : seul le bouton « OK, compris » la ferme. Fermée, elle ne revient plus.
+//   1. à CHAQUE visite, sur ordinateur comme sur téléphone, une fenêtre s'ouvre au milieu de l'écran ;
+//      cliquer à côté ne la ferme pas : seul le bouton « OK, compris » la ferme (pour cette visite : sessionStorage).
+//      Si le visiteur coche « Ne plus afficher ce message », elle ne revient plus jamais dans ce navigateur (localStorage).
 //   2. si le site est déjà ouvert comme une application installée, rien ne s'affiche
 //   3. la marche à suivre dépend de l'appareil :
 //        - Android et ordinateur avec Chrome ou Edge : le navigateur prévient qu'il peut installer le site
@@ -14,7 +15,8 @@ import { useEffect, useState } from 'react'
 import { Share, SquarePlus, Download, MonitorDown } from 'lucide-react'
 import LogOpenData from './LogOpenData'
 
-const CLE_VU = 'message_installation_vu'
+const CLE_JAMAIS = 'installation_ne_plus_afficher'   // case cochée : plus jamais (ce navigateur)
+const CLE_VISITE = 'installation_vu_cette_visite'     // « OK, compris » : plus pendant cette visite
 
 const estInstallee = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true
 const estApple = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
@@ -33,6 +35,7 @@ function Etape({ numero, children }) {
 export default function BandeauInstallation() {
   const [demande, setDemande] = useState(null)   // l'événement d'installation du navigateur, gardé pour le bouton « Installer »
   const [visible, setVisible] = useState(false)
+  const [plusJamais, setPlusJamais] = useState(false)
 
   useEffect(() => {
     if (estInstallee()) return
@@ -42,9 +45,9 @@ export default function BandeauInstallation() {
     window.addEventListener('beforeinstallprompt', garder)
     window.addEventListener('appinstalled', installee)
     window.addEventListener('ouvrir-installation', ouvrir)
-    // Première visite : la fenêtre s'ouvre après un court instant, le temps que la page s'affiche
+    // Chaque visite : la fenêtre s'ouvre après un court instant, le temps que la page s'affiche
     let dejaVu = false
-    try { dejaVu = localStorage.getItem(CLE_VU) === 'oui' } catch { /* pas de mémoire : on montre le message */ }
+    try { dejaVu = localStorage.getItem(CLE_JAMAIS) === 'oui' || sessionStorage.getItem(CLE_VISITE) === 'oui' } catch { /* pas de mémoire : on montre le message */ }
     const minuterie = dejaVu ? null : setTimeout(() => setVisible(true), 1500)
     return () => {
       clearTimeout(minuterie)
@@ -62,7 +65,10 @@ export default function BandeauInstallation() {
 
   function compris() {
     setVisible(false)
-    try { localStorage.setItem(CLE_VU, 'oui') } catch { /* rien à garder */ }
+    try {
+      sessionStorage.setItem(CLE_VISITE, 'oui')
+      if (plusJamais) localStorage.setItem(CLE_JAMAIS, 'oui')
+    } catch { /* rien à garder */ }
   }
   async function installer() {
     if (!demande) return
@@ -120,9 +126,15 @@ export default function BandeauInstallation() {
         </ol>
         <p className="text-xs text-texte-discret">Vous retrouverez ces explications à tout moment avec le lien « Installer l’application », en bas de chaque page.</p>
 
-        <button type="button" onClick={compris} autoFocus className="self-end border border-bordure rounded-full px-6 py-2.5 text-sm font-semibold text-texte hover:border-principal hover:text-principal">
-          OK, compris
-        </button>
+        <div className="flex items-center justify-between gap-3 flex-wrap">
+          <label className="flex items-center gap-2 text-sm text-texte-doux cursor-pointer select-none">
+            <input type="checkbox" checked={plusJamais} onChange={(e) => setPlusJamais(e.target.checked)} className="w-4 h-4 accent-[var(--orange-opendata)]" />
+            Ne plus afficher ce message
+          </label>
+          <button type="button" onClick={compris} autoFocus className="border border-bordure rounded-full px-6 py-2.5 text-sm font-semibold text-texte hover:border-principal hover:text-principal">
+            OK, compris
+          </button>
+        </div>
       </div>
     </div>
   )
