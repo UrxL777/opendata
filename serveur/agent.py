@@ -2,7 +2,7 @@
 # Ce fichier contient tout ce qui parle au modèle d'IA, sauf la création du dashboard (analyste.py).
 # Les missions d'Atlas dans ce fichier :
 #   1. suggerer()                     : à la publication, proposer titre, description et catégorie (/suggerer)
-#   2. choisir_traitement_manquants() : au nettoyage, corriger les rôles faux et décider des cases vides
+#   2. choisir_traitement_manquants() : au nettoyage, corriger les rôles faux et expliquer les cases vides
 #   3. chat()                         : répondre aux questions dans le panneau de chat (/chat)
 #   4. des outils pour analyste.py    : _appeler_analyste, mise en forme des résultats, filtres, devises
 # Partout la même idée : Atlas propose, Python vérifie avant d'utiliser sa réponse.
@@ -594,7 +594,7 @@ def fiche_compacte(fiche: dict, avec_exemples: bool = True, budget_tokens: int =
     return compacte
 
 
-# ─── Atlas décide du traitement des cases vides (au moment du nettoyage) ───────
+# ─── Atlas explique les cases vides (au moment du nettoyage) ───────────────────
 
 PROMPT_MANQUANTS = """Tu es Atlas, l'assistant data analyst de la plateforme OpenData. Un jeu de données vient d'être publié. Il va servir à construire un dashboard descriptif (moyennes, comparaisons entre groupes, évolutions), pas à entraîner un modèle de machine learning.
 Tu reçois sa fiche d'identité (colonnes, rôles, nombre de cases vides "nb_manquants" et leur pourcentage "pct_manquants", statistiques, exemples). Tu ne vois pas les données elles-mêmes. Les rôles ont été devinés par un programme qui ne comprend pas le sens des colonnes : toi, tu le comprends.
@@ -603,34 +603,25 @@ MISSION 1 : VÉRIFIER LES RÔLES.
 Rôles possibles : "quantitative" (des nombres qu'on peut additionner ou moyenner : prix, âge, température), "categorielle" (des groupes : compagnie, région, oui/non, nombre d'escales), "date", "identifiant" (un numéro ou un code unique par ligne, ou un code qu'on ne calcule jamais : code postal, numéro de client), "texte_libre" (phrases, commentaires, ou valeurs presque toutes différentes qui ne forment pas de groupes).
 Ne corrige que les rôles vraiment faux (ex. un code postal classé "quantitative" → "identifiant" ; des notes de 1 à 5 classées "quantitative" restent "quantitative"). Si tous les rôles sont justes, "roles_corriges" est vide.
 
-MISSION 2 : LES CASES VIDES.
-Pour CHAQUE colonne dont "nb_manquants" est supérieur à 0 (même une seule case vide), choisis ce qu'il faut faire de ses cases vides, comme un data analyst expérimenté qui comprend le sens de la colonne.
-Tu choisis UNIQUEMENT parmi ces 4 actions :
-- "laisser_vide" : on ne devine pas. Les cases vides ne comptent pas dans les calculs. C'est le choix par défaut, le plus honnête pour un dashboard.
-- "mediane" : remplir avec la médiane (une colonne de nombres seulement).
-- "moyenne" : remplir avec la moyenne (une colonne de nombres seulement, sans valeurs extrêmes).
-- "mode" : remplir avec la valeur la plus fréquente.
-
-Pour bien juger :
-- Remplir une case, c'est inventer une valeur. Fais-le seulement si c'est sans risque pour l'analyse : très peu de cases vides ET une valeur de remplacement très probable (ex. 1 % de vides dans une colonne où presque toutes les lignes ont la même valeur).
-- Si deviner la valeur fausserait les comptes ou les comparaisons (ex. attribuer une compagnie, une région, un sexe, un prix à une ligne qui n'en a pas), choisis "laisser_vide".
-- Identifie aussi la "colonne_principale" : la colonne que l'on cherche à expliquer (prix, frais, ventes, note…). On ne remplit jamais ses cases vides.
-- "raison" : une phrase courte en français, compréhensible par quelqu'un qui n'est pas data analyst, qui explique ton choix à partir du sens de CETTE colonne (ex. « On ne peut pas deviner la compagnie d'un vol : la remplir fausserait le nombre de vols par compagnie. »). Jamais la même phrase générale pour toutes les colonnes.
+MISSION 2 : EXPLIQUER LES CASES VIDES.
+Les cases vides ne seront JAMAIS remplies : elles ne comptent simplement pas dans les calculs.
+Pour CHAQUE colonne dont "nb_manquants" est supérieur à 0, écris "raison" : une phrase courte en français, compréhensible par quelqu'un qui n'est pas data analyst,
+qui explique à partir du sens de CETTE colonne pourquoi on ne devine pas ses valeurs (ex. « On ne peut pas deviner la compagnie d'un vol : la remplir fausserait le nombre de vols par compagnie. »).
+Jamais la même phrase générale pour toutes les colonnes.
 
 Réponds UNIQUEMENT avec ce JSON (les noms de colonnes écrits exactement comme dans la fiche) :
-{"roles_corriges": {"nom exact": {"role": "identifiant", "raison": "..."}}, "colonne_principale": "nom exact", "colonnes": {"nom exact": {"action": "laisser_vide", "raison": "..."}}}"""
+{"roles_corriges": {"nom exact": {"role": "identifiant", "raison": "..."}}, "colonnes": {"nom exact": {"raison": "..."}}}"""
 
 
 def choisir_traitement_manquants(fiche: dict) -> dict:
     """
-    Atlas lit la fiche d'identité et, en un seul appel : corrige les rôles faux, et choisit pour chaque colonne
-    qui a des cases vides une action du menu (laisser_vide, mediane, moyenne, mode).
-    Le nettoyeur vérifie ces choix avant de les appliquer.
+    Atlas lit la fiche d'identité et, en un seul appel : corrige les rôles faux, et explique pour chaque colonne
+    qui a des cases vides pourquoi on ne devine pas ses valeurs (elles restent vides).
     Un seul appel au modèle ; la fiche a la même taille quel que soit le nombre de lignes du fichier.
     """
     # 1. Les colonnes qui ont des cases vides (pour le journal)
     avec_vides = [c["nom"] for c in fiche["colonnes"] if c.get("nb_manquants", 0) > 0]
-    print(f"[NETTOYAGE] Atlas décide pour {len(avec_vides)} colonne(s) avec des cases vides : {avec_vides}")
+    print(f"[NETTOYAGE] Atlas explique {len(avec_vides)} colonne(s) avec des cases vides : {avec_vides}")
     # 2. Un seul appel : la consigne + la fiche allégée (jamais les données elles-mêmes)
     reponse = completion_avec_secours(
         messages=[

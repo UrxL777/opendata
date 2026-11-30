@@ -14,7 +14,7 @@ import { supabase } from '../supabase'
 import PanneauChat from '../composants/PanneauChat'
 import FiltresDashboard from '../composants/dashboard/FiltresDashboard'
 import GraphiqueDashboard from '../composants/dashboard/GraphiqueDashboard'
-import { formaterKpi, formaterNombre, libelleValeur, MESSAGES_STATUT } from '../utilitaires/formatDashboard'
+import { formaterKpi, libelleValeur, MESSAGES_STATUT } from '../utilitaires/formatDashboard'
 
 const SOUS_TITRE_ATLAS = 'Questions sur ce dashboard'
 
@@ -41,7 +41,8 @@ function useHauteurNavigation() {
   return hauteur
 }
 
-// Carte d'un indicateur clé. Un chiffre clé écrit par Atlas (texte) : le chiffre, ce qu'il mesure, et qui / quand.
+// Carte d'un indicateur clé : la valeur et ce qu'elle mesure (comme Power BI : les cases vides sont ignorées sans être affichées).
+// Un chiffre clé écrit par Atlas (texte) : le chiffre, ce qu'il mesure, et qui / quand.
 function CarteKpi({ kpi }) {
   if (kpi.texte) {
     return (
@@ -56,12 +57,6 @@ function CarteKpi({ kpi }) {
     <div className="bg-fond border border-bordure-legere rounded-xl p-3 shadow-sm">
       <p className="text-2xl font-bold text-principal">{formaterKpi(kpi)}</p>
       <p className="text-xs text-texte-doux mt-0.5">{kpi.titre}</p>
-      {kpi.nb != null && !kpi.sans_base && (
-        <p className="text-xs text-texte-discret mt-1">
-          calculé sur {formaterNombre(kpi.nb)} ligne{kpi.nb > 1 ? 's' : ''}
-          {kpi.nb_sans_valeur > 0 ? ` (${formaterNombre(kpi.nb_sans_valeur)} sans valeur)` : ''}
-        </p>
-      )}
     </div>
   )
 }
