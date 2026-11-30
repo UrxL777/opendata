@@ -148,6 +148,9 @@ Règles importantes :
 - N'invente jamais une devise ou une unité : utilise-la seulement si elle est écrite dans le titre, la description ou le nom d'une colonne. Sinon, écris le nombre seul (« 32 050 » et non « 32 050 € »).
 - Ne laisse JAMAIS une réponse vide.
 - Quand tu cites des valeurs du fichier (régions, pays, catégories), écris-les comme dans les données ou traduis-les fidèlement, sans les remplacer par d'autres (« Western Pacific » se traduit « Pacifique occidental », pas « Océanie »).
+- Une moyenne se calcule sur les lignes qui ONT une valeur : donne ce chiffre en premier. Ne divise jamais un total par toutes les lignes quand des cases sont vides (un chiffre clé « calculé sur N lignes » se divise par N).
+- Quand on te demande si une chose en cause une autre (« est-ce que X fait… », « est-ce que X entraîne… »), ne commence jamais par « oui » : dis d'abord que les données montrent un lien (ou non), puis qu'un lien ne prouve pas une cause.
+- Pour expliquer un graphique ou un chiffre clé, appuie-toi sur son « Calcul exact » et ses notes : ne décris pas un autre calcul que celui-là.
 - N'écris jamais de formule mathématique avec des symboles (pas de LaTeX ni de symboles de formule) : explique le calcul avec des mots simples (« la moyenne, c'est la somme divisée par le nombre de valeurs »).
 
 Mise en forme :
@@ -166,7 +169,9 @@ def texte_dashboard(dashboard: dict) -> str:
     """Résume le dashboard de l'Analyste en texte, pour le contexte d'Atlas (avec les vrais chiffres)."""
     c = dashboard.get("comprehension") or {}
     lignes = [
-        "DASHBOARD AUTOMATIQUE (c'est toi, Atlas, qui l'as construit dans ton rôle d'analyste ; tous les chiffres viennent de calculs sur le fichier complet) :",
+        "DASHBOARD AUTOMATIQUE (tous les chiffres viennent de calculs faits par Python sur le fichier complet. Partage du travail : "
+        "toi, Atlas, tu as donné le sens des colonnes et rédigé les phrases ; Python a vérifié ce sens, testé toutes les analyses possibles, "
+        "noté chacune (force du résultat) et gardé les meilleures, puis il a vérifié chaque chiffre de tes phrases) :",
         f"- Sujet : {c.get('sujet', '')}",
         f"- Question centrale : {c.get('question_centrale', '')}",
         f"- Colonne principale étudiée : {c.get('colonne_principale', '')}",
@@ -182,14 +187,28 @@ def texte_dashboard(dashboard: dict) -> str:
             + ("" if f.get("important") else ", peu important")
             for f in dashboard["classement_facteurs"]))
     for k in dashboard.get("kpi") or []:
-        lignes.append(f"- Chiffre clé « {k['titre']} » : {k['valeur']} {k.get('unite') or k.get('detail') or ''}".rstrip())
+        base = f" (calculé sur {k['nb']} lignes, {k['nb_sans_valeur']} sans valeur)" if k.get("nb_sans_valeur") else ""
+        calcul = f" Calcul : {k['calcul']}" if k.get("calcul") else ""
+        lignes.append(f"- Chiffre clé « {k['titre']} » : {k['valeur']} {k.get('unite') or k.get('detail') or ''}{base}.{calcul}".rstrip())
     for i, g in enumerate(dashboard.get("graphiques") or [], 1):
         res = g.get("resultat") or {}
+        # Les colonnes « x » et « y » du résultat reçoivent leur vrai nom (ex. région, consommation moyenne)
+        noms = {"x": g.get("libelle_x") or "x", "y": g.get("libelle_y") or "y"}
         donnees = "; ".join(
-            ", ".join(f"{nom}={val}" for nom, val in zip(res.get("colonnes", []), ligne))
-            for ligne in (res.get("lignes") or [])[:20])
-        lignes.append(f"- Graphique {i} « {g['titre']} » ({g['type']}) : répond à « {g.get('question', '')} ». "
-                      f"Données : {donnees}. Conclusion affichée : {g.get('phrase', '')}")
+            ", ".join(f"{noms.get(nom, nom)}={val}" for nom, val in zip(res.get("colonnes", []), ligne))
+            for ligne in (res.get("lignes") or [])[:20 if g.get("type") != "nuage" else 5])
+        details = [f"- Graphique {i} « {g['titre']} » ({g['type']})."]
+        if g.get("calcul"):
+            details.append(f"Calcul exact : {g['calcul']}")
+        if g.get("note"):
+            details.append(f"Note : {g['note']}")
+        if g.get("raison"):
+            details.append(f"Pourquoi ce graphique : {g['raison']}")
+        details.append(f"Données{' (5 premiers points sur ' + str(len(res.get('lignes') or [])) + ')' if g.get('type') == 'nuage' else ''} : {donnees}.")
+        details.append(f"Phrase affichée : {g.get('phrase', '')}")
+        lignes.append(" ".join(details))
+    for v in dashboard.get("verifications") or []:
+        lignes.append(f"- Vérification faite par Python avant l'analyse : {v}")
     if dashboard.get("filtres"):
         lignes.append("- Filtres disponibles : " + ", ".join(f["colonne"] for f in dashboard["filtres"]))
     if dashboard.get("conclusion"):
@@ -780,7 +799,8 @@ def retirer_devises_inventees(texte: str, reference: str) -> str:
         return texte
     reference = reference.lower()
     for mots, motif in DEVISES:
-        if not any(m in reference for m in mots):
+        # Un mot entier, pas un morceau de mot : « eur » est dans « valeur » et « Europe », ce n'est pas l'euro
+        if not any(re.search(rf"(?<![a-zà-ÿ]){re.escape(m)}(?![a-zà-ÿ])", reference) for m in mots):
             texte = re.sub(motif, "", texte, flags=re.IGNORECASE)
     return re.sub(r"\s*\(\s*\)", "", texte).strip()
 

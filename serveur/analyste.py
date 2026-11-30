@@ -233,6 +233,16 @@ def analyses_possibles(df: pd.DataFrame, sens: dict, une_ligne: dict, date_princ
             return f"SUM({q(c)})", f"{lib(c)[:1].upper() + lib(c)[1:]} (total)"
         return f"AVG({q(c)})", f"{lib(c)[:1].upper() + lib(c)[1:]} (moyenne)"
 
+    def en_mots(expr, c):
+        """Le calcul écrit en mots, à partir de la même règle que le SQL (il ne peut donc pas le contredire)."""
+        if c is None:
+            return f"le nombre de lignes ({plur})"
+        nom = f"de la colonne « {c} » ({lib(c)})"
+        if expr.startswith("SUM"):
+            return f"la somme {nom}, sur les lignes qui ont une valeur"
+        par = f" par {sing}" if sens[c]["sens"] == "quantite" else ""
+        return f"la moyenne{par} {nom}, sur les lignes qui ont une valeur (les cases vides ne comptent pas)"
+
     def variantes(c):
         """Pour une quantité : le total et la moyenne par ligne ; pour le reste : la moyenne."""
         v = [(c, *valeur(c))]
@@ -249,10 +259,12 @@ def analyses_possibles(df: pd.DataFrame, sens: dict, une_ligne: dict, date_princ
         return abs(pd.Series([p[0] for p in paires]).corr(pd.Series([p[1] for p in paires]))) >= 0.8
 
     # ── Chiffres clés : le nombre de lignes, puis un chiffre par colonne de nombres ──
-    ajouter(type="kpi", score=1.0, titre=f"Nombre {de(plur)}", sql="SELECT COUNT(*) AS valeur FROM donnees", unite="", colonnes=[])
+    ajouter(type="kpi", score=1.0, titre=f"Nombre {de(plur)}", sql="SELECT COUNT(*) AS valeur FROM donnees", unite="", colonnes=[],
+            calcul=f"Le nombre de lignes du fichier propre (une ligne = un {sing}).")
     for c in nombres:
         expr, titre = valeur(c)
         ajouter(type="kpi", score=0.5 - 0.01 * nombres.index(c), titre=titre, sql=f"SELECT {expr} AS valeur FROM donnees",
+                calcul=f"Sur tout le fichier : {en_mots(expr, c)}.",
                 unite=sens[c]["unite"], colonnes=[c])
 
     # ── Évolution dans le temps (courbe), sur la date principale seulement ──
@@ -286,6 +298,8 @@ def analyses_possibles(df: pd.DataFrame, sens: dict, une_ligne: dict, date_princ
             redite = expr.startswith("SUM") and comme_le_comptage(res, sql_compte)
             ajouter(type="courbe", score=0.4 + 0.3 * abs(0 if np.isnan(rho) else rho) + 0.15 * min(1, variation) - (0.3 if redite else 0),
                     titre=f"{titre_val} par {lib(t)}", sql=sql, libelle_x=lib(t), libelle_y=titre_val,
+                    calcul=(f"Pour chaque année de la colonne « {t} » ({lib(t)}) : {en_mots(expr, c)}. Les années sont dans l'ordre."
+                            + (f" {note}." if note else "")),
                     unite=sens[c]["unite"] if c else "", colonnes=[t] + ([c] if c else []), note=note)
 
     # ── Classement des groupes (barres) et répartition (anneau) ──
@@ -314,7 +328,11 @@ def analyses_possibles(df: pd.DataFrame, sens: dict, une_ligne: dict, date_princ
             redite = c is not None and not moyenne and comme_le_comptage(res, sql_compte)
             score = 0.35 + 0.45 * force - (0.3 if redite else 0)
             commun = dict(sql=sql, libelle_x=lib(g), libelle_y=titre_val, unite=sens[c]["unite"] if c else "",
-                          colonnes=[g] + ([c] if c else []))
+                          colonnes=[g] + ([c] if c else []),
+                          calcul=(f"Pour chaque valeur de la colonne « {g} » ({lib(g)}) : {en_mots(expr, c)}. "
+                                  + (f"Les groupes de moins de {MIN_LIGNES_MOYENNE} lignes sont retirés. " if moyenne else "")
+                                  + "Classés du plus grand au plus petit, 12 groupes au plus."
+                                  + (" Chaque part de l'anneau est la part de ce groupe dans le total." if 2 <= k <= 6 and not moyenne else "")))
             if 2 <= k <= 6 and not moyenne:
                 ajouter(type="anneau", score=score - 0.02, titre=f"Répartition : {titre_val[0].lower() + titre_val[1:]} par {lib(g)}", **commun)
             else:
@@ -327,10 +345,13 @@ def analyses_possibles(df: pd.DataFrame, sens: dict, une_ligne: dict, date_princ
             if unique:
                 sql = f"SELECT CAST({q(nm)} AS VARCHAR) AS x, {q(c)} AS y FROM donnees WHERE {q(c)} IS NOT NULL ORDER BY y DESC LIMIT 10"
                 titre = f"Les 10 {plur} en tête : {lib(c)}"
+                calcul = f"Les 10 lignes qui ont la plus grande valeur de la colonne « {c} » ({lib(c)}), avec leur nom (colonne « {nm} »)."
             else:   # le même nom sur plusieurs lignes (ex. un pays chaque année) : on regroupe par nom
                 expr, tv = valeur(c)
                 sql = f"SELECT CAST({q(nm)} AS VARCHAR) AS x, {expr} AS y FROM donnees WHERE {q(c)} IS NOT NULL GROUP BY x ORDER BY y DESC LIMIT 10"
                 titre = f"Les 10 premiers ({lib(nm)}) : {tv[0].lower() + tv[1:]}"
+                calcul = (f"La colonne « {nm} » ({lib(nm)}) revient sur plusieurs lignes : pour chacune de ses valeurs, "
+                          f"{en_mots(expr, c)} ; puis les 10 plus grandes.")
             res = executer(sql)
             if len(res) < 3:
                 continue
@@ -339,7 +360,7 @@ def analyses_possibles(df: pd.DataFrame, sens: dict, une_ligne: dict, date_princ
                 continue   # égalité à la 10e place : le « top 10 » serait tiré au hasard parmi les ex æquo
             moyenne = df[c].mean()
             force = min(1, (res[0][1] / moyenne - 1) / 5) if moyenne else 0
-            ajouter(type="barres_horizontales", score=0.4 + 0.3 * max(force, 0), titre=titre, sql=sql,
+            ajouter(type="barres_horizontales", score=0.4 + 0.3 * max(force, 0), titre=titre, sql=sql, calcul=calcul,
                     libelle_x=lib(nm), libelle_y=lib(c), unite=sens[c]["unite"], colonnes=[nm, c])
 
     # ── Lien entre deux colonnes de nombres (nuage) ──
@@ -353,6 +374,10 @@ def analyses_possibles(df: pd.DataFrame, sens: dict, une_ligne: dict, date_princ
                 continue
             sql = f"SELECT {q(a)} AS x, {q(b)} AS y FROM donnees WHERE {q(a)} IS NOT NULL AND {q(b)} IS NOT NULL"
             ajouter(type="nuage", score=0.3 + 0.5 * abs(r), titre=f"{lib(b)[:1].upper() + lib(b)[1:]} selon {lib(a)}", sql=sql,
+                    calcul=(f"Chaque point est une ligne : en horizontal la colonne « {a} » ({lib(a)}), en vertical la colonne « {b} » ({lib(b)}). "
+                            f"Le coefficient de corrélation de Spearman ({round(float(r), 2)}) est calculé sur les {len(d)} lignes qui ont les deux valeurs "
+                            f"(entre -1 et 1 : plus il est loin de 0, plus les deux colonnes varient ensemble ; ce n'est pas une cause). "
+                            f"{POINTS_NUAGE} points au plus sont dessinés."),
                     libelle_x=lib(a), libelle_y=lib(b), unite="", r=round(float(r), 2), colonnes=[a, b], limite=POINTS_NUAGE)
     return analyses
 
@@ -377,6 +402,8 @@ def choisir(analyses: list, principales: list) -> tuple[list, list]:
                 continue
             graphes.append(a)
             vus.add(cle)
+    for a in graphes:
+        a["raison"] = f"choisi par Python : meilleure note ({a['score']}) parmi les analyses de type « {a['type']} »"
     graphes.sort(key=lambda a: -a["score"])
     # Ajout : une colonne principale absente des graphiques reçoit son meilleur graphique (de préférence son top 10)
     for c in principales:
@@ -385,6 +412,7 @@ def choisir(analyses: list, principales: list) -> tuple[list, list]:
         siens = sorted([a for a in candidats if c in a.get("colonnes", []) and a not in graphes],
                        key=lambda a: (a["type"] != "barres_horizontales", -a["score"]))
         if siens:
+            siens[0]["raison"] = f"ajouté parce qu'Atlas juge la colonne « {c} » principale et qu'aucun graphique ne la montrait"
             graphes.append(siens[0])
     return kpis, graphes
 
@@ -430,7 +458,9 @@ def phrase_modele(g: dict) -> str:
 
 
 PROMPT_TEXTE = """Tu es Atlas. Tu rédiges les textes d'un dashboard, en français simple, pour un visiteur qui découvre les données.
-Tu reçois les chiffres clés et, pour chaque graphique, ses faits (déjà calculés). N'utilise QUE ces chiffres : n'en calcule et n'en invente aucun.
+Tu reçois les chiffres clés et, pour chaque graphique, le calcul exact écrit en mots (« calcul ») et ses faits (déjà calculés).
+N'utilise QUE ces chiffres : n'en calcule et n'en invente aucun. Chaque phrase doit dire exactement ce que le calcul fait :
+les mêmes colonnes, la même opération (somme, moyenne, nombre de lignes), les mêmes groupes. Ne mélange jamais deux graphiques.
 Écris :
 - "question" : la question à laquelle le dashboard répond (une phrase, sans chiffre).
 - "phrases" : pour chaque graphique (par son id), une ou deux phrases qui disent ce qu'on y voit, avec ses chiffres.
@@ -493,6 +523,39 @@ def arrondir(o):
     return o
 
 
+PROMPT_RELECTURE = """Tu es Atlas, et tu relis les textes d'un dashboard avant leur publication.
+Pour chaque graphique, tu reçois le calcul exact (écrit par Python à partir du calcul lui-même), ses faits, et la phrase proposée.
+Vérifie que la phrase dit EXACTEMENT ce que le calcul fait : les bonnes colonnes (homme ou femme, Spotify ou Deezer…), la bonne opération
+(somme, moyenne, nombre de lignes, corrélation), les bons groupes, et aucune affirmation que les faits ne montrent pas. Fais de même pour la conclusion,
+qui doit rester fidèle à tous les calculs, et pour la question.
+Si une phrase est juste, recopie-la telle quelle. Si elle est fausse ou illogique, réécris-la avec les mêmes chiffres (n'en ajoute aucun, ne parle jamais de cause).
+Réponds uniquement en JSON : {"phrases": {"g1": {"probleme": "" ou "ce qui était faux", "phrase": "..."}}, "conclusion": {"probleme": "", "texte": "..."}, "question": {"probleme": "", "texte": "..."}}"""
+
+
+def relire(texte: dict, entree: dict, problemes) -> dict:
+    """Atlas relit ses textes face aux calculs ; une correction n'est gardée que si Python l'accepte (chiffres, monnaies, causes)."""
+    a_relire = {"graphiques": [dict(g, phrase=(texte.get("phrases") or {}).get(g["id"], "")) for g in entree["graphiques"]],
+                "chiffres_cles": entree["chiffres_cles"], "conclusion": texte.get("conclusion", ""), "question": texte.get("question", "")}
+    try:
+        rep = _appeler_analyste([{"role": "system", "content": PROMPT_RELECTURE},
+                                 {"role": "user", "content": json.dumps(a_relire, ensure_ascii=False, default=str)}], "relecture")
+    except Exception as e:
+        print(f"[ANALYSTE] Relecture indisponible : {str(e)[:200]}")
+        return texte
+    corrige = dict(texte, phrases=dict(texte.get("phrases") or {}))
+    for gid, v in (rep.get("phrases") or {}).items():
+        if isinstance(v, dict) and v.get("probleme") and v.get("phrase") and not problemes(str(v["phrase"])):
+            print(f"[ANALYSTE] Relecture {gid} : {v['probleme']}")
+            corrige["phrases"][gid] = str(v["phrase"])
+    for cle in ("conclusion", "question"):
+        v = rep.get(cle)
+        if isinstance(v, dict) and v.get("probleme") and v.get("texte") and not problemes(str(v["texte"])):
+            print(f"[ANALYSTE] Relecture {cle} : {v['probleme']}")
+            corrige[cle] = str(v["texte"])
+    corrige["_relecture"] = rep
+    return corrige
+
+
 def rediger(kpis: list, graphes: list, titre: str) -> dict:
     """Atlas écrit la question, une phrase par graphique et la conclusion ; Python refuse tout texte faux."""
     for g in graphes:
@@ -506,8 +569,10 @@ def rediger(kpis: list, graphes: list, titre: str) -> dict:
         return inventes + devises + CAUSE.findall(t)
 
     entree = arrondir({"titre_du_jeu": titre,
-                       "chiffres_cles": [{"titre": k["titre"], "valeur": k["valeur"], "unite": k["unite"]} for k in kpis],
-                       "graphiques": [{"id": g["id"], "titre": g["titre"], "type": g["type"], "faits": g["faits"]} for g in graphes]})
+                       "chiffres_cles": [{"titre": k["titre"], "valeur": k["valeur"], "unite": k["unite"], "calcul": k.get("calcul", ""),
+                                          "lignes_avec_valeur": k.get("nb"), "lignes_sans_valeur": k.get("nb_sans_valeur")} for k in kpis],
+                       "graphiques": [{"id": g["id"], "titre": g["titre"], "type": g["type"], "calcul": g.get("calcul", ""),
+                                       "faits": g["faits"]} for g in graphes]})
     texte = None
     for essai in range(2):
         try:
@@ -526,6 +591,12 @@ def rediger(kpis: list, graphes: list, titre: str) -> dict:
         entree["attention"] = f"Ces nombres, unités ou mots ne sont pas permis, ne les écris pas : {faux}"
     # Après deux essais, on garde seulement les morceaux justes, un par un (les autres sont remplacés ou retirés)
     texte = texte or {}
+    # Relecture : Atlas compare chaque phrase au calcul exact et corrige celles qui ne disent pas ce que le calcul fait
+    avant = json.loads(json.dumps(texte, default=str))
+    if texte.get("phrases") or texte.get("conclusion"):
+        texte = relire(texte, entree, problemes)
+    corrections = [f"{gid} : {v.get('probleme')}" for gid, v in ((texte.get("_relecture") or {}).get("phrases") or {}).items()
+                   if isinstance(v, dict) and v.get("probleme")]
     for g in graphes:
         p = str((texte.get("phrases") or {}).get(g["id"]) or "")
         g["phrase"] = p if p and not problemes(p) else phrase_modele(g)
@@ -533,7 +604,8 @@ def rediger(kpis: list, graphes: list, titre: str) -> dict:
     conclusion = str(texte.get("conclusion") or "")
     if not question or problemes(question):   # une question sûre, sans chiffre
         question = "Que montrent ces données ? " + " ; ".join(g["titre"] for g in graphes[:2]) + "."
-    return {"question": question, "conclusion": conclusion if conclusion and not problemes(conclusion) else ""}
+    return {"question": question, "conclusion": conclusion if conclusion and not problemes(conclusion) else "",
+            "relecture": {"avant": avant, "corrections": corrections}}
 
 
 # ═══ 5. Le dashboard complet ══════════════════════════════════════════════════
@@ -592,7 +664,7 @@ def analyser_dataset(fiche: dict, chemin_propre: str) -> dict:
             continue
         colonne = k["colonnes"][0] if k["colonnes"] else None
         kpi.append({"id": f"k{i}", "titre": k["titre"], "valeur": r["lignes"][0][0], "format": "nombre", "unite": k["unite"],
-                    "sql": k["sql"], "colonne": colonne, "sans_base": colonne is None,
+                    "sql": k["sql"], "colonne": colonne, "sans_base": colonne is None, "calcul": k["calcul"],
                     **base_du_kpi(chemin_propre, colonne, None, [])})
     graphiques = []
     for g in graphes:
@@ -604,6 +676,7 @@ def analyser_dataset(fiche: dict, chemin_propre: str) -> dict:
                            "x": "x", "y": "y", "serie": None, "effectif": None,
                            "libelle_x": g["libelle_x"], "libelle_y": g["libelle_y"], "libelle_serie": None,
                            "unite": g["unite"], "note": g.get("note", ""), "r": g.get("r"), "limite": g.get("limite"),
+                           "calcul": g["calcul"], "raison": g.get("raison", ""),
                            "sql": g["sql"], "resultat": mettre_en_forme_resultat(r, "x", None) if g["type"] != "nuage" else r,
                            "phrase": ""})
     if not graphiques:
@@ -636,6 +709,7 @@ def analyser_dataset(fiche: dict, chemin_propre: str) -> dict:
                         "colonnes": [{"nom": c, "gardee": v["sens"] != "ignorer", "sens": v["sens"], "libelle": v["libelle"],
                                       "description": v["description"]} for c, v in sens.items()]},
         "verifications": refus + notes,
+        "relecture": textes["relecture"]["corrections"],
         "colonnes_calculees": colonnes_calculees,
         "kpi": kpi,
         "graphiques": graphiques,
