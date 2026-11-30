@@ -4,12 +4,14 @@
 #   2. supprimer_colonnes_vides                                       (Python seul, sans risque)
 #   3. supprimer_doublons_exacts                                      (Python seul, sans risque)
 #   4. convertir_dates : dates écrites de façons différentes          (Python seul)
+#   4 bis. convertir_nombres : « 2,445 », « 2 445 », « 64 % » deviennent des nombres (Python seul)
 #   5. Atlas est consulté une seule fois : rôles faux ? que faire des cases vides ?
 #   6. corriger_roles : Python vérifie puis applique les rôles proposés par Atlas
-#   7. imputer_valeurs_manquantes : Python vérifie (_choix_controle) puis applique les choix d'Atlas
+#   7. imputer_valeurs_manquantes : les cases vides restent vides ; Atlas explique pourquoi (rien n'est inventé)
 #   8. detecter_anomalies : les valeurs extrêmes sont signalées, jamais modifiées
 # Chaque étape écrit une phrase dans le journal, qui devient le rapport affiché sur le site.
 # ═════════════════════════════════════════════════════════════════════════════════
+import re
 import pandas as pd
 import numpy as np
 from modules.inspecteur import convertir_en_dates, proportion_de_dates, SEUIL_DATES
@@ -75,27 +77,47 @@ def convertir_dates(df: pd.DataFrame, colonnes_inspection: list) -> tuple[pd.Dat
 
 # Le « menu » : les seules actions qu'Atlas a le droit de choisir pour les cases vides d'une colonne.
 # Atlas décide (il comprend le sens des colonnes), Python vérifie puis applique.
-ACTIONS_MANQUANTS = ("laisser_vide", "mediane", "moyenne", "mode")
-MAX_PCT_IMPUTATION = 40  # au-delà, remplir reviendrait à inventer une trop grande partie de la colonne
+MOTIF_MILLIERS = re.compile(r"^-?\d{1,3}(?:[,\s\u202f\u00a0]\d{3})+(?:\.\d+)?$")   # 2,445 · 2 445 · 1,234.5
+MOTIF_NOMBRE = re.compile(r"^-?\d+(?:[.,]\d+)?$")                                # 12 · 12.5 · 12,5
 
 
-def _choix_controle(col: str, choix: dict, role: str, numerique: bool, pct: float,
-                    colonne_principale: str | None) -> tuple[str, str]:
-    """Rend l'action finale et, si le code a refusé le choix d'Atlas, la règle appliquée."""
-    action = choix.get("action")
-    if action not in ACTIONS_MANQUANTS:
-        return "laisser_vide", "choix hors menu"
-    if action == "laisser_vide":
-        return action, ""
-    if col == colonne_principale:
-        return "laisser_vide", "la colonne principale n'est jamais remplie"
-    if role in ("date", "identifiant", "texte_libre"):
-        return "laisser_vide", "une date, un identifiant ou un texte libre n'est jamais rempli"
-    if action in ("mediane", "moyenne") and not numerique:
-        return "laisser_vide", "médiane et moyenne seulement pour des nombres"
-    if pct > MAX_PCT_IMPUTATION:
-        return "laisser_vide", f"plus de {MAX_PCT_IMPUTATION} % de cases vides"
-    return action, ""
+def convertir_nombres(df: pd.DataFrame, colonnes_inspection: list) -> tuple[pd.DataFrame, list]:
+    """
+    Les colonnes de texte qui contiennent en fait des nombres deviennent des nombres :
+    « 2,445 » et « 2 445 » → 2445 (séparateur des milliers), « 12,5 » → 12.5, « 64 % » → 64.
+    Une colonne n'est convertie que si au moins 95 % de ses valeurs sont des nombres.
+    Une virgule n'est lue comme séparateur des milliers que si TOUTES les valeurs à virgule ont la forme 2,445.
+    """
+    operations = []
+    for col in df.columns:
+        if pd.api.types.is_numeric_dtype(df[col]) or pd.api.types.is_datetime64_any_dtype(df[col]):
+            continue
+        valeurs = df[col].dropna().astype(str).str.strip().str.replace("%", "", regex=False).str.strip()
+        if valeurs.empty or (valeurs.str.match(MOTIF_MILLIERS) | valeurs.str.match(MOTIF_NOMBRE)).mean() < 0.95:
+            continue
+        avec_virgule = valeurs[valeurs.str.contains(",")]
+        virgule_milliers = len(avec_virgule) > 0 and bool(avec_virgule.str.match(r"^-?\d{1,3}(?:,\d{3})+$").all())
+
+        def en_nombre(v):
+            if pd.isna(v):
+                return None
+            t = str(v).replace("%", "").strip().replace("\u202f", "").replace("\u00a0", "")
+            if virgule_milliers:
+                t = t.replace(",", "")
+            t = re.sub(r"(?<=\d)\s(?=\d{3})", "", t).replace(",", ".")
+            try:
+                return float(t)
+            except ValueError:
+                return None
+        df[col] = pd.to_numeric(df[col].map(en_nombre), errors="coerce")
+        for c in colonnes_inspection:   # l'inspection suit : la colonne est maintenant un nombre
+            if c["nom"] == col:
+                c["role_estime"] = "quantitative"
+        if virgule_milliers:
+            operations.append(f"Colonne '{col}' : nombres écrits avec une virgule des milliers convertis (2,445 → 2445).")
+        else:
+            operations.append(f"Colonne '{col}' : texte converti en nombres.")
+    return df, operations
 
 
 ROLES_POSSIBLES = ("quantitative", "categorielle", "date", "identifiant", "texte_libre")
@@ -146,58 +168,24 @@ def corriger_roles(df: pd.DataFrame, colonnes_inspection: list, decision: dict |
 
 def imputer_valeurs_manquantes(df: pd.DataFrame, colonnes_inspection: list, decision: dict | None = None) -> tuple[pd.DataFrame, list]:
     """
-    Traite les cases vides selon la décision d'Atlas (decision = {"colonne_principale": ..., "colonnes": {nom: {"action", "raison"}}}).
-    Sans décision (Atlas indisponible), rien n'est rempli : on n'invente aucune valeur.
+    Les cases vides restent TOUJOURS vides : remplir une case, c'est inventer une valeur, et cela changerait
+    les chiffres montrés à tous les visiteurs (comme Power BI, une moyenne ignore simplement les cases vides).
+    Atlas explique seulement, pour chaque colonne, pourquoi on ne devine pas ses valeurs (decision["colonnes"][nom]["raison"]).
     """
     operations = []
-    decision = decision or {}
-    choix_atlas = decision.get("colonnes") or {}
-    colonne_principale = decision.get("colonne_principale")
-    roles = {c["nom"]: c["role_estime"] for c in colonnes_inspection}
+    explications = (decision or {}).get("colonnes") or {}
     nb_lignes = len(df)
-
-    # Pour chaque colonne avec des cases vides : choix d'Atlas → contrôle par Python → application → phrase du journal
     for col in df.columns:
         nb_manquants = int(df[col].isna().sum())
         if nb_manquants == 0:
             continue
         pct = round(nb_manquants / nb_lignes * 100, 1) if nb_lignes else 0
-        debut = f"Colonne '{col}' : {nb_manquants} valeur(s) manquante(s) ({pct} %)"
-        choix = choix_atlas.get(col) if isinstance(choix_atlas.get(col), dict) else {}
+        message = f"Colonne '{col}' : {nb_manquants} valeur(s) manquante(s) ({pct} %), laissée(s) vide(s) : elle(s) ne compte(nt) pas dans les calculs."
+        choix = explications.get(col) if isinstance(explications.get(col), dict) else {}
         raison = str(choix.get("raison") or "").strip()
-        action, regle = _choix_controle(col, choix, roles.get(col, ""), pd.api.types.is_numeric_dtype(df[col]),  # Python vérifie le choix d'Atlas
-                                        pct, colonne_principale)
-
-        valeur = None
-        if action == "mediane":
-            valeur = df[col].median()
-        elif action == "moyenne":
-            valeur = df[col].mean()
-        elif action == "mode" and df[col].notna().any():
-            valeur = df[col].mode()[0]
-        if valeur is None or (isinstance(valeur, float) and np.isnan(valeur)):
-            action = "laisser_vide"
-
-        if action == "laisser_vide":
-            message = f"{debut}, laissée(s) vide(s) : elle(s) ne compte(nt) pas dans les calculs."
-        else:
-            if isinstance(valeur, (float, np.floating)):
-                valeur = round(float(valeur), 2)
-            df[col] = df[col].fillna(valeur)  # puis l'applique
-            nom_action = {"mediane": "la médiane", "moyenne": "la moyenne", "mode": "la valeur la plus fréquente"}[action]
-            message = f"{debut}, remplie(s) avec {nom_action} ('{valeur}')."
-
-        if not decision:
-            message += " Décision par défaut : Atlas n'a pas pu être consulté."
-        elif not choix:
-            message += " Décision par défaut : Atlas ne s'est pas prononcé sur cette colonne."
-        else:
-            if raison:
-                message += f" Atlas : {raison}"
-            if regle:
-                message += f" (Atlas proposait « {choix.get('action')} », refusé par le serveur : {regle}.)"
+        if raison:
+            message += f" Atlas : {raison}"
         operations.append(message)
-
     return df, operations
 
 
@@ -257,6 +245,11 @@ def nettoyer(df: pd.DataFrame, colonnes_inspection: list, choisir_traitement=Non
     df, ops = convertir_dates(df, colonnes_inspection)  # dates harmonisées (Python seul)
     journal.extend(ops)
 
+    # 4 bis. Les nombres écrits avec des séparateurs (« 2,445 ») deviennent des nombres, AVANT l'avis d'Atlas
+    colonnes_inspection = [dict(c) for c in colonnes_inspection]  # copie : l'inspection d'origine reste intacte
+    df, ops = convertir_nombres(df, colonnes_inspection)  # (Python seul)
+    journal.extend(ops)
+
     # 5. Atlas : un seul appel, deux missions (vérifier les rôles, choisir le traitement des cases vides)
     decision = None
     if choisir_traitement is not None:
@@ -266,11 +259,10 @@ def nettoyer(df: pd.DataFrame, colonnes_inspection: list, choisir_traitement=Non
             print(f"[NETTOYAGE] Atlas n'a pas pu être consulté : {str(e)[:200]}")
 
     # 6. Python vérifie et applique les rôles corrigés par Atlas
-    colonnes_inspection = [dict(c) for c in colonnes_inspection]  # copie : l'inspection d'origine reste intacte
     df, ops, roles_atlas = corriger_roles(df, colonnes_inspection, decision)
     journal.extend(ops)
 
-    # 7. Python vérifie et applique les choix d'Atlas pour les cases vides
+    # 7. Les cases vides restent vides (Atlas explique seulement pourquoi)
     df, ops = imputer_valeurs_manquantes(df, colonnes_inspection, decision)  # Python applique
     journal.extend(ops)
 

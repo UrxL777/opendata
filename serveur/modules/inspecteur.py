@@ -203,7 +203,8 @@ def inspecter(chemin: str, nom_fichier: str) -> dict:
             "nb_doublons": nb_doublons,
             "nb_colonnes_vides": len(colonnes_vides),
         },
-       "apercu": df.head(5).where(pd.notnull(df.head(5)), None).to_dict(orient="records"),
+       # Les 10 premières lignes, montrées dans l'onglet « Aperçu des données » de la page du jeu
+       "apercu": df.head(10).where(pd.notnull(df.head(10)), None).to_dict(orient="records"),
     }
 
 

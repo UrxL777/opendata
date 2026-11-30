@@ -2,12 +2,13 @@
 // Le serveur a déjà calculé les données (le SQL d'Atlas exécuté par DuckDB) ; ce fichier les DESSINE.
 // Démarche :
 //   1. preparerDonnees() : transforme le résultat SQL (colonnes + lignes) en données pour Recharts
-//   2. choisir la forme : barres, barres horizontales (beaucoup de groupes ou noms longs) ou courbe
+//   2. choisir la forme : barres, barres horizontales (beaucoup de groupes ou noms longs), courbe,
+//      anneau (une répartition en 2 à 6 parts) ou nuage de points (le lien entre deux colonnes de nombres)
 //   3. axes arrondis (axeArrondi), noms coupés sur plusieurs lignes, couleurs de index.css
 //   4. une bulle au survol (Bulle) ; un clic sur une barre peut filtrer le dashboard (filtreDuGraphique)
 
 import {
-  ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell,
+  ResponsiveContainer, BarChart, Bar, LineChart, Line, PieChart, Pie, Cell, ScatterChart, Scatter,
   XAxis, YAxis, CartesianGrid, Tooltip, Legend,
 } from 'recharts'
 import { formaterNombre, libelleValeur } from '../../utilitaires/formatDashboard'
@@ -108,6 +109,10 @@ function preparerDonnees(graphique, resultat) {
   const iserie = graphique.serie ? colonnes.indexOf(graphique.serie) : -1
   if (ix < 0 || iy < 0) return { donnees: [], series: [] }
 
+  if (graphique.type === 'nuage') {
+    // Nuage de points : chaque ligne est un point (x, y), les deux en nombres
+    return { donnees: lignes.map(l => ({ x: Number(l[ix]), y: Number(l[iy]) })).filter(d => Number.isFinite(d.x) && Number.isFinite(d.y)), series: [] }
+  }
   if (iserie < 0) {
     return {
       donnees: lignes.map(l => ({ x: String(l[ix]), y: l[iy], nb: inb >= 0 ? l[inb] : null })),
@@ -209,10 +214,23 @@ export default function GraphiqueDashboard({ graphique, resultat, numero, effect
   let rendu
   if (!donnees.length) {
     rendu = <p className="text-sm text-texte-discret py-16 text-center">Aucune donnée pour ces filtres.</p>
-  } else if (type === 'camembert') {
+  } else if (type === 'nuage') {
+    // Nuage de points : un point par ligne ; la bulle donne les deux valeurs
+    rendu = (
+      <ScatterChart margin={marges}>
+        <CartesianGrid stroke={COULEUR_GRILLE} />
+        <XAxis type="number" dataKey="x" name={graphique.libelle_x} tick={axeTexte} tickFormatter={formaterAxe} label={labelX} />
+        <YAxis type="number" dataKey="y" name={graphique.libelle_y} tick={axeTexte} tickFormatter={formaterAxe} label={labelY} width={64} />
+        <Tooltip cursor={{ strokeDasharray: '3 3' }} formatter={v => formaterNombre(v)} />
+        <Scatter data={donnees} fill={couleurGraphique} fillOpacity={0.6} />
+      </ScatterChart>
+    )
+  } else if (type === 'camembert' || type === 'anneau') {
+    // Anneau (ou camembert) : chaque part est un groupe ; l'anneau laisse un trou au centre
     rendu = (
       <PieChart>
-        <Pie data={donnees} dataKey="y" nameKey="x" outerRadius="75%" onClick={cliquer} cursor={cliquable ? 'pointer' : undefined}>
+        <Pie data={donnees} dataKey="y" nameKey="x" outerRadius="75%" innerRadius={type === 'anneau' ? '45%' : 0}
+          onClick={cliquer} cursor={cliquable ? 'pointer' : undefined}>
           {donnees.map((d, i) => <Cell key={i} fill={COULEURS[i % COULEURS.length]} fillOpacity={opacite(d.nb)} />)}
         </Pie>
         {bulle}
@@ -285,6 +303,7 @@ export default function GraphiqueDashboard({ graphique, resultat, numero, effect
         {donnees.length ? <ResponsiveContainer width="100%" height="100%">{rendu}</ResponsiveContainer> : rendu}
       </div>
       {graphique.phrase && <p className="text-sm text-texte-secondaire mt-3">{graphique.phrase}</p>}
+      {graphique.note && <p className="text-xs text-texte-discret mt-1">{graphique.note}</p>}
       <p className="text-xs text-texte-discret mt-2">
         {total ? `Basé sur ${formaterNombre(total)} lignes` : ''}
         {total && aPetitsGroupes ? ' · ' : ''}

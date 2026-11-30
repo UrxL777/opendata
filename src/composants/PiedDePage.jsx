@@ -1,17 +1,53 @@
 // ═══ LE PIED DE PAGE, en bas de toutes les pages : liens et informations sur OpenData ═══
 
+import { useState } from 'react'
 import { MapPin, Phone, Mail } from 'lucide-react'
 import { Link } from 'react-router-dom'
+import { supabase } from '../supabase'
 import LogOpenData from './LogOpenData'
+import { ouvrirInstallation } from '../utilitaires/installation'
+
+// Recevoir les nouveautés par e-mail : l'adresse est enregistrée dans la table « abonnes » (Supabase).
+// La table n'accepte que l'ajout depuis le site (personne ne peut lire la liste) ; une adresse ne peut y être qu'une fois.
+function InscriptionNouveautes() {
+  const [email, setEmail] = useState('')
+  const [etat, setEtat] = useState({ type: '', texte: '' })
+  const [envoi, setEnvoi] = useState(false)
+
+  async function inscrire(e) {
+    e.preventDefault()
+    setEnvoi(true)
+    const { error } = await supabase.from('abonnes').insert({ email: email.trim().toLowerCase() })
+    setEnvoi(false)
+    if (!error) { setEtat({ type: 'ok', texte: 'Merci ! Vous recevrez les nouveaux jeux de données par e-mail.' }); setEmail(''); return }
+    if (error.code === '23505') setEtat({ type: 'ok', texte: 'Vous êtes déjà inscrit avec cette adresse.' })
+    else if (error.code === '23514') setEtat({ type: 'erreur', texte: 'Cette adresse e-mail ne semble pas valide.' })
+    else setEtat({ type: 'erreur', texte: 'L’inscription n’a pas pu être enregistrée. Réessayez dans un instant.' })
+  }
+
+  return (
+    <form onSubmit={inscrire} className="mt-4 flex flex-col gap-2">
+      <label htmlFor="lettre-email" className="text-sm font-semibold text-texte-titre">Recevoir les nouveautés par e-mail</label>
+      <div className="flex gap-2">
+        <input id="lettre-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Votre e-mail"
+          className="flex-1 min-w-0 rounded-full border border-bordure bg-fond px-4 py-2 text-sm text-texte focus:outline-none focus:border-bordure-focus" />
+        <button type="submit" disabled={envoi} className="rounded-full bg-principal hover:bg-principal-survol text-texte-inverse px-4 py-2 text-sm font-semibold disabled:opacity-60">
+          {envoi ? '…' : 'S’abonner'}
+        </button>
+      </div>
+      {etat.texte && <p role="status" className={`text-xs ${etat.type === 'ok' ? 'text-texte-principal-fonce' : 'text-texte-erreur'}`}>{etat.texte}</p>}
+    </form>
+  )
+}
 
 export default function PiedDePage() {
   return (
-    <footer className="bg-pied-de-page text-texte-pied-de-page mt-16">
+    <footer className="bg-pied-de-page text-texte-pied-de-page border-t border-bordure-pied-de-page mt-16">
       <div className="max-w-7xl mx-auto px-4 py-12 grid grid-cols-1 md:grid-cols-4 gap-8">
 
         {/* Contact */}
         <div>
-          <h3 className="text-texte-inverse font-semibold mb-3">Contact</h3>
+          <h3 className="text-texte-titre font-semibold mb-3">Contact</h3>
           <ul className="space-y-2 text-sm">
             <li className="flex items-center gap-2">
               <MapPin size={14} className="text-texte-bleu-doux shrink-0" />
@@ -45,40 +81,42 @@ export default function PiedDePage() {
         {/* Logo + description */}
         <div>
           <div className="mb-3">
-            <LogOpenData tailleIcone={23} tailleTexte="1.1rem" couleurTexte="white" mode="sombre" />
+            <LogOpenData tailleIcone={23} tailleTexte="1.1rem" />
           </div>
-          <p className="text-sm text-texte-discret">
+          <p className="text-sm text-texte-doux">
             Une plateforme communautaire pour partager et explorer des données ouvertes aux formats CSV, Excel et JSON.
           </p>
+          <InscriptionNouveautes />
         </div>
 
         {/* Navigation */}
         <div>
-          <h3 className="text-texte-inverse font-semibold mb-3">Navigation</h3>
+          <h3 className="text-texte-titre font-semibold mb-3">Navigation</h3>
           <ul className="space-y-2 text-sm">
-            <li><Link to="/" className="hover:text-texte-inverse">Accueil</Link></li>
-            <li><Link to="/donnees" className="hover:text-texte-inverse">Données</Link></li>
-            <li><Link to="/dashboards" className="hover:text-texte-inverse">Dashboards</Link></li>
+            <li><Link to="/" className="hover:text-principal">Accueil</Link></li>
+            <li><Link to="/donnees" className="hover:text-principal">Données</Link></li>
+            <li><Link to="/dashboards" className="hover:text-principal">Dashboards</Link></li>
+            <li><button type="button" onClick={ouvrirInstallation} className="hover:text-principal">Installer l’application</button></li>
           </ul>
         </div>
 
         {/* Catégories */}
         <div>
-          <h3 className="text-texte-inverse font-semibold mb-3">Catégories</h3>
+          <h3 className="text-texte-titre font-semibold mb-3">Catégories</h3>
           <ul className="space-y-2 text-sm">
-            <li><Link to="/donnees?categorie=1" className="hover:text-texte-inverse">Économie</Link></li>
-            <li><Link to="/donnees?categorie=6" className="hover:text-texte-inverse">Environnement</Link></li>
-            <li><Link to="/donnees?categorie=2" className="hover:text-texte-inverse">Santé</Link></li>
-            <li><Link to="/donnees?categorie=3" className="hover:text-texte-inverse">Éducation</Link></li>
-            <li><Link to="/donnees?categorie=7" className="hover:text-texte-inverse">Démographie</Link></li>
-            <li><Link to="/donnees?categorie=8" className="hover:text-texte-inverse">Sport</Link></li>
-            <li><Link to="/donnees?categorie=10" className="hover:text-texte-inverse">Sécurité & Justice</Link></li>
+            <li><Link to="/donnees?categorie=1" className="hover:text-principal">Économie</Link></li>
+            <li><Link to="/donnees?categorie=6" className="hover:text-principal">Environnement</Link></li>
+            <li><Link to="/donnees?categorie=2" className="hover:text-principal">Santé</Link></li>
+            <li><Link to="/donnees?categorie=3" className="hover:text-principal">Éducation</Link></li>
+            <li><Link to="/donnees?categorie=7" className="hover:text-principal">Démographie</Link></li>
+            <li><Link to="/donnees?categorie=8" className="hover:text-principal">Sport</Link></li>
+            <li><Link to="/donnees?categorie=10" className="hover:text-principal">Sécurité & Justice</Link></li>
           </ul>
         </div>
 
       </div>
 
-      <div className="border-t border-bordure-pied-de-page text-center py-4 text-xs text-texte-doux">
+      <div className="border-t border-bordure-pied-de-page text-center py-4 text-xs text-texte-discret">
         © {new Date().getFullYear()} OpenData. Tous droits réservés.
       </div>
     </footer>

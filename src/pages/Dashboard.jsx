@@ -9,12 +9,12 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, ChartColumnBig, MessageCircle, X, Maximize2, Minimize2, Loader2, Clock, CircleAlert, FolderOpen } from 'lucide-react'
+import { ArrowLeft, ChartColumnBig, MessageCircle, X, Maximize2, Minimize2, Loader2, Clock, CircleAlert } from 'lucide-react'
 import { supabase } from '../supabase'
 import PanneauChat from '../composants/PanneauChat'
 import FiltresDashboard from '../composants/dashboard/FiltresDashboard'
 import GraphiqueDashboard from '../composants/dashboard/GraphiqueDashboard'
-import { formaterKpi, formaterNombre, libelleValeur, MESSAGES_STATUT } from '../utilitaires/formatDashboard'
+import { formaterKpi, libelleValeur, MESSAGES_STATUT } from '../utilitaires/formatDashboard'
 
 const SOUS_TITRE_ATLAS = 'Questions sur ce dashboard'
 
@@ -41,7 +41,8 @@ function useHauteurNavigation() {
   return hauteur
 }
 
-// Carte d'un indicateur clé. Un chiffre clé écrit par Atlas (texte) : le chiffre, ce qu'il mesure, et qui / quand.
+// Carte d'un indicateur clé : la valeur et ce qu'elle mesure (comme Power BI : les cases vides sont ignorées sans être affichées).
+// Un chiffre clé écrit par Atlas (texte) : le chiffre, ce qu'il mesure, et qui / quand.
 function CarteKpi({ kpi }) {
   if (kpi.texte) {
     return (
@@ -56,12 +57,6 @@ function CarteKpi({ kpi }) {
     <div className="bg-fond border border-bordure-legere rounded-xl p-3 shadow-sm">
       <p className="text-2xl font-bold text-principal">{formaterKpi(kpi)}</p>
       <p className="text-xs text-texte-doux mt-0.5">{kpi.titre}</p>
-      {kpi.nb != null && !kpi.sans_base && (
-        <p className="text-xs text-texte-discret mt-1">
-          calculé sur {formaterNombre(kpi.nb)} ligne{kpi.nb > 1 ? 's' : ''}
-          {kpi.nb_sans_valeur > 0 ? ` (${formaterNombre(kpi.nb_sans_valeur)} sans valeur)` : ''}
-        </p>
-      )}
     </div>
   )
 }
@@ -143,6 +138,9 @@ export default function Dashboard() {
     }
   }, [id])
 
+  // Le titre de l'onglet (et de la page pour Google) : le titre du jeu
+  useEffect(() => { if (jeu?.titre) document.title = `Dashboard : ${jeu.titre} · OpenData` }, [jeu])
+
   if (chargement) return <p className="text-center py-16 text-texte-discret">Chargement...</p>
   if (!jeu) return <p className="text-center py-16 text-texte-discret">Dashboard introuvable.</p>
 
@@ -185,16 +183,13 @@ export default function Dashboard() {
             <div className="flex items-center gap-2 mt-1 flex-wrap">
               {jeu.categories && <span className="text-xs bg-fond-gris text-texte-secondaire px-2 py-0.5 rounded-full">{jeu.categories.nom}</span>}
               <span className="text-xs text-texte-discret">Dashboard créé par Atlas</span>
-              <Link to={`/donnees/${jeu.id}`} className="flex items-center gap-1 text-xs text-principal hover:underline">
-                <FolderOpen size={12} /> Voir le jeu de données
-              </Link>
             </div>
           </div>
         </div>
         {!estMobile && !atlasOuvert && contenu && (
           <button onClick={() => setAtlasOuvert(true)}
             className="flex items-center gap-2 bg-principal hover:bg-principal-survol text-texte-inverse px-3 py-2 rounded-lg text-sm font-medium shrink-0">
-            <MessageCircle size={16} /> Ouvrir Atlas
+            <MessageCircle size={16} /> Demander à Atlas
           </button>
         )}
       </div>
@@ -245,25 +240,7 @@ export default function Dashboard() {
             </div>
           )}
 
-          {contenu.description?.colonnes?.length > 0 && (
-            <details className="bg-fond border border-bordure-legere rounded-2xl p-4 mt-4">
-              <summary className="text-sm font-semibold text-texte-titre cursor-pointer">
-                Les colonnes du jeu de données ({contenu.description.colonnes.filter(c => c.gardee).length} utilisées pour l’analyse sur {contenu.description.colonnes.length})
-              </summary>
-              {contenu.description.description_jeu && <p className="text-sm text-texte-secondaire mt-3">{contenu.description.description_jeu}</p>}
-              <ul className="mt-3 space-y-2">
-                {contenu.description.colonnes.map(c => (
-                  <li key={c.nom} className="text-sm">
-                    <span className={`font-medium ${c.gardee ? 'text-texte' : 'text-texte-discret'}`}>{c.nom}</span>
-                    <span className={`ml-2 text-xs px-1.5 py-0.5 rounded-full ${c.gardee ? 'bg-fond-bleu-clair text-principal' : 'bg-fond-gris text-texte-discret'}`}>
-                      {c.gardee ? 'utilisée' : 'non utilisée'}
-                    </span>
-                    <p className="text-texte-secondaire mt-0.5">{c.description}</p>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
+          {/* Les colonnes du jeu (utilisées, écartées et pourquoi) sont sur la page du jeu de données, onglet « Colonnes » */}
         </>
       )}
     </div>

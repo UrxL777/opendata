@@ -2,7 +2,7 @@
 # Ce fichier contient tout ce qui parle au modèle d'IA, sauf la création du dashboard (analyste.py).
 # Les missions d'Atlas dans ce fichier :
 #   1. suggerer()                     : à la publication, proposer titre, description et catégorie (/suggerer)
-#   2. choisir_traitement_manquants() : au nettoyage, corriger les rôles faux et décider des cases vides
+#   2. choisir_traitement_manquants() : au nettoyage, corriger les rôles faux et expliquer les cases vides
 #   3. chat()                         : répondre aux questions dans le panneau de chat (/chat)
 #   4. des outils pour analyste.py    : _appeler_analyste, mise en forme des résultats, filtres, devises
 # Partout la même idée : Atlas propose, Python vérifie avant d'utiliser sa réponse.
@@ -148,6 +148,13 @@ Règles importantes :
 - N'invente jamais une devise ou une unité : utilise-la seulement si elle est écrite dans le titre, la description ou le nom d'une colonne. Sinon, écris le nombre seul (« 32 050 » et non « 32 050 € »).
 - Ne laisse JAMAIS une réponse vide.
 - Quand tu cites des valeurs du fichier (régions, pays, catégories), écris-les comme dans les données ou traduis-les fidèlement, sans les remplacer par d'autres (« Western Pacific » se traduit « Pacifique occidental », pas « Océanie »).
+- Une moyenne se calcule sur les lignes qui ONT une valeur : donne ce chiffre en premier. Ne divise jamais un total par toutes les lignes quand des cases sont vides (un chiffre clé « calculé sur N lignes » se divise par N).
+- Quand on te demande si une chose en cause une autre (« est-ce que X fait… », « est-ce que X entraîne… »), ne commence jamais par « oui » : dis d'abord que les données montrent un lien (ou non), puis qu'un lien ne prouve pas une cause.
+- Pour expliquer un graphique ou un chiffre clé, appuie-toi sur son « Calcul exact » et ses notes : ne décris pas un autre calcul que celui-là.
+- Questions personnelles (santé, couple, argent, droit : « est-ce que je bois trop ? », « va-t-on divorcer ? ») : ces données décrivent des groupes, elles ne peuvent ni juger ni prédire la situation d'une personne.
+  1. Vérifie d'abord si le fichier PEUT répondre : que représente une ligne, qui est dedans et qui n'y est pas (ex. un fichier qui ne contient que des couples divorcés ne mesure aucun risque de divorce ; ne compare jamais avec un groupe absent des données).
+  2. Donne ce que les données montrent, avec leurs chiffres, sans jugement (jamais « c'est trop », « pas alarmant », « tu risques », « c'est bon pour toi »).
+  3. Dis clairement que ce sont des chiffres de groupe, pas un avis personnel ; pour la santé, conseille d'en parler à un professionnel de santé.
 - N'écris jamais de formule mathématique avec des symboles (pas de LaTeX ni de symboles de formule) : explique le calcul avec des mots simples (« la moyenne, c'est la somme divisée par le nombre de valeurs »).
 
 Mise en forme :
@@ -166,7 +173,9 @@ def texte_dashboard(dashboard: dict) -> str:
     """Résume le dashboard de l'Analyste en texte, pour le contexte d'Atlas (avec les vrais chiffres)."""
     c = dashboard.get("comprehension") or {}
     lignes = [
-        "DASHBOARD AUTOMATIQUE (c'est toi, Atlas, qui l'as construit dans ton rôle d'analyste ; tous les chiffres viennent de calculs sur le fichier complet) :",
+        "DASHBOARD AUTOMATIQUE (tous les chiffres viennent de calculs faits par Python sur le fichier complet. Partage du travail : "
+        "toi, Atlas, tu as donné le sens des colonnes et rédigé les phrases ; Python a vérifié ce sens, testé toutes les analyses possibles, "
+        "noté chacune (force du résultat) et gardé les meilleures, puis il a vérifié chaque chiffre de tes phrases) :",
         f"- Sujet : {c.get('sujet', '')}",
         f"- Question centrale : {c.get('question_centrale', '')}",
         f"- Colonne principale étudiée : {c.get('colonne_principale', '')}",
@@ -182,14 +191,28 @@ def texte_dashboard(dashboard: dict) -> str:
             + ("" if f.get("important") else ", peu important")
             for f in dashboard["classement_facteurs"]))
     for k in dashboard.get("kpi") or []:
-        lignes.append(f"- Chiffre clé « {k['titre']} » : {k['valeur']} {k.get('unite') or k.get('detail') or ''}".rstrip())
+        base = f" (calculé sur {k['nb']} lignes, {k['nb_sans_valeur']} sans valeur)" if k.get("nb_sans_valeur") else ""
+        calcul = f" Calcul : {k['calcul']}" if k.get("calcul") else ""
+        lignes.append(f"- Chiffre clé « {k['titre']} » : {k['valeur']} {k.get('unite') or k.get('detail') or ''}{base}.{calcul}".rstrip())
     for i, g in enumerate(dashboard.get("graphiques") or [], 1):
         res = g.get("resultat") or {}
+        # Les colonnes « x » et « y » du résultat reçoivent leur vrai nom (ex. région, consommation moyenne)
+        noms = {"x": g.get("libelle_x") or "x", "y": g.get("libelle_y") or "y"}
         donnees = "; ".join(
-            ", ".join(f"{nom}={val}" for nom, val in zip(res.get("colonnes", []), ligne))
-            for ligne in (res.get("lignes") or [])[:20])
-        lignes.append(f"- Graphique {i} « {g['titre']} » ({g['type']}) : répond à « {g.get('question', '')} ». "
-                      f"Données : {donnees}. Conclusion affichée : {g.get('phrase', '')}")
+            ", ".join(f"{noms.get(nom, nom)}={val}" for nom, val in zip(res.get("colonnes", []), ligne))
+            for ligne in (res.get("lignes") or [])[:20 if g.get("type") != "nuage" else 5])
+        details = [f"- Graphique {i} « {g['titre']} » ({g['type']})."]
+        if g.get("calcul"):
+            details.append(f"Calcul exact : {g['calcul']}")
+        if g.get("note"):
+            details.append(f"Note : {g['note']}")
+        if g.get("raison"):
+            details.append(f"Pourquoi ce graphique : {g['raison']}")
+        details.append(f"Données{' (5 premiers points sur ' + str(len(res.get('lignes') or [])) + ')' if g.get('type') == 'nuage' else ''} : {donnees}.")
+        details.append(f"Phrase affichée : {g.get('phrase', '')}")
+        lignes.append(" ".join(details))
+    for v in dashboard.get("verifications") or []:
+        lignes.append(f"- Vérification faite par Python avant l'analyse : {v}")
     if dashboard.get("filtres"):
         lignes.append("- Filtres disponibles : " + ", ".join(f["colonne"] for f in dashboard["filtres"]))
     if dashboard.get("conclusion"):
@@ -295,7 +318,7 @@ def construire_contexte(jeu_id: str) -> str:
         if apercu:
             lignes.append(
                 f"\nAperçu des premières lignes :\n"
-                f"{json.dumps(apercu, ensure_ascii=False, indent=2)}"
+                f"{json.dumps(apercu[:5], ensure_ascii=False, indent=2)}"   # 5 lignes suffisent à Atlas (moins de tokens)
             )
 
         if texte_dash:
@@ -312,6 +335,80 @@ def construire_contexte(jeu_id: str) -> str:
 
 # ─── Suggestion de titre, description et catégorie (appelée à l'upload) ────────
 
+def _faits_fichier(chemin: str, nom_fichier: str) -> dict:
+    """
+    Python lit TOUT le fichier et donne des faits sûrs : nombre de lignes et de colonnes, et pour chaque colonne
+    son type, ses valeurs les plus fréquentes, son minimum et son maximum. Les années de chaque colonne de dates
+    servent ensuite à vérifier la description d'Atlas.
+    """
+    from modules.inspecteur import lire_fichier, proportion_de_dates, convertir_en_dates, SEUIL_DATES
+    df = lire_fichier(chemin, nom_fichier)
+    colonnes, annees = [], {}
+    for c in df.columns:
+        s = df[c]
+        info = {"nom": str(c), "valeurs_differentes": int(s.nunique()), "cases_vides": int(s.isna().sum())}
+        ans = None
+        if pd.api.types.is_numeric_dtype(s) and s.notna().any():
+            info.update(type="nombre", min=_simple(s.min()), max=_simple(s.max()))
+            entiers = s.dropna()
+            if entiers.between(1000, 2200).all() and (entiers % 1 == 0).all():
+                ans = entiers.astype(int)
+        elif not pd.api.types.is_numeric_dtype(s) and proportion_de_dates(s) >= SEUIL_DATES:
+            d = convertir_en_dates(s).dropna()
+            info.update(type="date", min=str(d.min().date()) if len(d) else None, max=str(d.max().date()) if len(d) else None)
+            ans = d.dt.year
+        else:
+            info.update(type="texte", frequentes=[str(v)[:40] for v in s.dropna().astype(str).value_counts().head(5).index])
+        if ans is not None and len(ans):
+            annees[str(c)] = ans.value_counts(normalize=True).to_dict()
+        colonnes.append(info)
+    # Les nombres qu'une description peut citer : les tailles du fichier, le nombre de valeurs différentes
+    # de chaque colonne (188 pays), et les nombres écrits dans le fichier lui-même (« 15+ ans », noms de colonnes)
+    permis = {len(df), len(df.columns)} | {int(s.nunique()) for _, s in df.items()}
+    textes = " ".join([nom_fichier] + [str(c) for c in df.columns]
+                      + [str(v) for c in df.columns if not pd.api.types.is_numeric_dtype(df[c])
+                         for v in df[c].dropna().astype(str).value_counts().head(20).index])
+    permis |= {int(n) for n in re.findall(r"\d+", textes) if len(n) < 10}
+    return {"nb_lignes": len(df), "nb_colonnes": len(df.columns), "colonnes": colonnes, "annees": annees, "permis": permis}
+
+
+def _simple(v):
+    return v.item() if hasattr(v, "item") else v
+
+
+def _problemes_description(texte: str, faits: dict) -> list:
+    """
+    Les affirmations chiffrées de la description doivent être vraies dans les données (règles pour tous les fichiers) :
+    - une période « 2000-2011 » ou « de 2000 à 2011 » doit être la vraie période d'une colonne de dates ;
+    - une année seule (« publiés en 2023 ») doit concerner au moins 90 % des lignes d'une colonne de dates ;
+    - un autre nombre doit venir du fichier : nombre de lignes, de colonnes, de valeurs différentes d'une colonne,
+      ou nombre écrit dans le fichier lui-même.
+    """
+    problemes, annees = [], faits["annees"]
+    periodes = re.findall(r"\b(1\d{3}|2[01]\d{2})\s*(?:-|‑|–|—|à|au|et|jusqu['’](?:en|à))\s*(1\d{3}|2[01]\d{2})\b", texte)
+    vraies = {(min(a), max(a)) for a in annees.values() if a}
+    for debut, fin in periodes:
+        if (int(debut), int(fin)) not in vraies:
+            reelles = " ; ".join(f"colonne « {c} » : {min(a)}-{max(a)}" for c, a in annees.items() if a) or "aucune date dans le fichier"
+            problemes.append(f"période {debut}-{fin} fausse (vraies périodes, une par colonne de dates : {reelles} ; "
+                             "cite seulement la période de la colonne qui date ce que décrit chaque ligne)")
+    reste = re.sub(r"\b(1\d{3}|2[01]\d{2})\s*(?:-|‑|–|—|à|au|et|jusqu['’](?:en|à))\s*(1\d{3}|2[01]\d{2})\b", " ", texte)
+    for n in re.findall(r"\d+(?:[ \u202f\u00a0]\d{3})*", reste):
+        v = int(re.sub(r"\D", "", n))
+        if 1000 <= v <= 2200 and not re.search(r"[ \u202f\u00a0]", n):   # une année
+            if not any(parts.get(v, 0) >= 0.9 for parts in annees.values()):
+                problemes.append(f"l'année {v} ne concerne pas presque toutes les lignes")
+        elif v not in faits["permis"]:
+            problemes.append(f"le nombre {n} ne vient pas du fichier (lignes : {faits['nb_lignes']}, colonnes : {faits['nb_colonnes']})")
+    return problemes
+
+
+def _retirer_phrases_fausses(texte: str, faits: dict) -> str:
+    """Dernier recours : les phrases qui contiennent une affirmation chiffrée fausse sont retirées."""
+    phrases = re.split(r"(?<=[.!?])\s+", texte.strip())
+    return " ".join(p for p in phrases if not _problemes_description(p, faits)).strip()
+
+
 def suggerer(chemin: str, nom_fichier: str) -> dict:
     """Suggère un titre, une description et une catégorie pour un jeu de données."""
     print(f"\n[SUGGERER-AGENT] ── fichier={nom_fichier}")
@@ -327,10 +424,16 @@ def suggerer(chemin: str, nom_fichier: str) -> dict:
     except Exception as e:
         print(f"[SUGGERER-AGENT] ✗ Erreur récupération catégories : {e}")
 
-    # 2. Un échantillon du fichier (1 000 caractères au plus, pour économiser les tokens)
+    # 2. Un échantillon du fichier (4 000 caractères au plus) et les faits calculés par Python sur TOUT le fichier
     echantillon = _lire_echantillon(chemin, nom_fichier)
-    echantillon_court = echantillon[:1000]
-    print(f"[SUGGERER-AGENT] Échantillon envoyé ({len(echantillon_court)} chars)")
+    echantillon_court = echantillon[:4000]
+    try:
+        faits = _faits_fichier(chemin, nom_fichier)
+    except Exception as e:
+        print(f"[SUGGERER-AGENT] Faits du fichier indisponibles : {e}")
+        faits = None
+    faits_texte = json.dumps({k: v for k, v in faits.items() if k not in ("annees", "permis")}, ensure_ascii=False, default=str)[:6000] if faits else ""
+    print(f"[SUGGERER-AGENT] Échantillon envoyé ({len(echantillon_court)} chars) + faits Python ({len(faits_texte)} chars)")
 
     liste_cats = "\n".join([f"- id {c['id']} : {c['nom']}" for c in categories])
 
@@ -345,13 +448,15 @@ def suggerer(chemin: str, nom_fichier: str) -> dict:
                         "À partir d'un aperçu de fichier et d'une liste de catégories, "
                         "réponds UNIQUEMENT avec un objet JSON contenant exactement trois clés : "
                         "'titre' (string court et descriptif), "
-                        "'description' (2 phrases max résumant le contenu), "
+                        "'description' (2 ou 3 phrases : ce que contient le fichier, puis pourquoi il va dans cette catégorie), "
                         "'categorie_id' (entier, l'id de la catégorie existante la plus adaptée) "
                         "OU 'nouvelle_categorie' (string, un nom de catégorie court et précis) "
                         "si et seulement si AUCUNE catégorie existante ne correspond au contenu du fichier. "
                         "N'utilise 'nouvelle_categorie' qu'en dernier recours absolu. "
                         "N'ajoute jamais un pays, une ville, une période ou une source qui n'apparaît pas "
                         "dans le nom du fichier ou dans l'aperçu. "
+                        "Les chiffres de la description (nombre de lignes, période) viennent UNIQUEMENT des faits calculés sur tout le fichier : "
+                        "l'aperçu ne montre que quelques lignes. "
                         "Aucun texte avant ou après le JSON. "
                         "Le titre, la description et la nouvelle catégorie doivent TOUJOURS être rédigés en français."
                     ),
@@ -361,11 +466,12 @@ def suggerer(chemin: str, nom_fichier: str) -> dict:
                     "content": (
                         f"Fichier : '{nom_fichier}'\n\n"
                         f"Catégories disponibles :\n{liste_cats}\n\n"
-                        f"Aperçu du fichier :\n{echantillon_court}"
+                        f"Faits calculés par Python sur tout le fichier :\n{faits_texte}\n\n"
+                        f"Aperçu du fichier (quelques lignes seulement) :\n{echantillon_court}"
                     ),
                 },
             ],
-            max_tokens=600,
+            max_tokens=1500,
         )
 
         contenu = reponse.choices[0].message.content.strip()
@@ -379,6 +485,37 @@ def suggerer(chemin: str, nom_fichier: str) -> dict:
 
         resultat = json.loads(match.group())
         print(f"[SUGGERER-AGENT] ✓ JSON extrait : {resultat}")
+
+        # 5. Python vérifie les chiffres de la description dans les données (une période fausse, une année fausse…)
+        if faits and resultat.get("description"):
+            problemes = _problemes_description(str(resultat["description"]), faits)
+            if problemes:   # une seconde chance : Atlas corrige lui-même, avec les erreurs trouvées par Python
+                print(f"[SUGGERER-AGENT] Description à corriger : {problemes}")
+                try:
+                    correction = completion_avec_secours(messages=[
+                        {"role": "system", "content": "Corrige cette description de jeu de données : retire ou corrige les affirmations fausses "
+                                                      "signalées, sans rien inventer. 2 ou 3 phrases, en français. Réponds uniquement en JSON : {\"description\": \"...\"}"},
+                        {"role": "user", "content": json.dumps({"description": resultat["description"], "erreurs": problemes,
+                                                                "faits": json.loads(faits_texte) if faits_texte else {}}, ensure_ascii=False)[:8000]},
+                    ], max_tokens=1200)
+                    m = re.search(r"\{.*\}", correction.choices[0].message.content or "", re.DOTALL)
+                    if m and json.loads(m.group()).get("description"):
+                        resultat["description"] = str(json.loads(m.group())["description"])
+                except Exception as e:
+                    print(f"[SUGGERER-AGENT] Correction impossible : {str(e)[:150]}")
+                problemes = _problemes_description(str(resultat["description"]), faits)
+            if problemes:
+                print(f"[SUGGERER-AGENT] Description refusée : {problemes}")
+                resultat["description"] = _retirer_phrases_fausses(str(resultat["description"]), faits) \
+                    or f"Fichier de {faits['nb_lignes']} lignes et {faits['nb_colonnes']} colonnes."
+        # Le titre : une période fausse est retirée (« Divorces (2000-2011) » alors que les données vont jusqu'en 2015)
+        if faits and resultat.get("titre"):
+            titre = str(resultat["titre"])
+            for debut, fin in re.findall(r"\b(1\d{3}|2[01]\d{2})\s*(?:-|‑|–|—|à|au)\s*(1\d{3}|2[01]\d{2})\b", titre):
+                if _problemes_description(f"{debut}-{fin}", faits):
+                    titre = re.sub(rf"\s*[(\[]?\s*(?:de\s+)?{debut}\s*(?:-|‑|–|—|à|au)\s*{fin}\s*[)\]]?", "", titre).strip(" -–,")
+                    print(f"[SUGGERER-AGENT] Période {debut}-{fin} retirée du titre (fausse)")
+            resultat["titre"] = titre
 
         # Si le modèle a proposé une nouvelle catégorie, on l'insère dans Supabase
         if "nouvelle_categorie" in resultat and resultat["nouvelle_categorie"]:
@@ -461,7 +598,7 @@ def fiche_compacte(fiche: dict, avec_exemples: bool = True, budget_tokens: int =
     return compacte
 
 
-# ─── Atlas décide du traitement des cases vides (au moment du nettoyage) ───────
+# ─── Atlas explique les cases vides (au moment du nettoyage) ───────────────────
 
 PROMPT_MANQUANTS = """Tu es Atlas, l'assistant data analyst de la plateforme OpenData. Un jeu de données vient d'être publié. Il va servir à construire un dashboard descriptif (moyennes, comparaisons entre groupes, évolutions), pas à entraîner un modèle de machine learning.
 Tu reçois sa fiche d'identité (colonnes, rôles, nombre de cases vides "nb_manquants" et leur pourcentage "pct_manquants", statistiques, exemples). Tu ne vois pas les données elles-mêmes. Les rôles ont été devinés par un programme qui ne comprend pas le sens des colonnes : toi, tu le comprends.
@@ -470,34 +607,25 @@ MISSION 1 : VÉRIFIER LES RÔLES.
 Rôles possibles : "quantitative" (des nombres qu'on peut additionner ou moyenner : prix, âge, température), "categorielle" (des groupes : compagnie, région, oui/non, nombre d'escales), "date", "identifiant" (un numéro ou un code unique par ligne, ou un code qu'on ne calcule jamais : code postal, numéro de client), "texte_libre" (phrases, commentaires, ou valeurs presque toutes différentes qui ne forment pas de groupes).
 Ne corrige que les rôles vraiment faux (ex. un code postal classé "quantitative" → "identifiant" ; des notes de 1 à 5 classées "quantitative" restent "quantitative"). Si tous les rôles sont justes, "roles_corriges" est vide.
 
-MISSION 2 : LES CASES VIDES.
-Pour CHAQUE colonne dont "nb_manquants" est supérieur à 0 (même une seule case vide), choisis ce qu'il faut faire de ses cases vides, comme un data analyst expérimenté qui comprend le sens de la colonne.
-Tu choisis UNIQUEMENT parmi ces 4 actions :
-- "laisser_vide" : on ne devine pas. Les cases vides ne comptent pas dans les calculs. C'est le choix par défaut, le plus honnête pour un dashboard.
-- "mediane" : remplir avec la médiane (une colonne de nombres seulement).
-- "moyenne" : remplir avec la moyenne (une colonne de nombres seulement, sans valeurs extrêmes).
-- "mode" : remplir avec la valeur la plus fréquente.
-
-Pour bien juger :
-- Remplir une case, c'est inventer une valeur. Fais-le seulement si c'est sans risque pour l'analyse : très peu de cases vides ET une valeur de remplacement très probable (ex. 1 % de vides dans une colonne où presque toutes les lignes ont la même valeur).
-- Si deviner la valeur fausserait les comptes ou les comparaisons (ex. attribuer une compagnie, une région, un sexe, un prix à une ligne qui n'en a pas), choisis "laisser_vide".
-- Identifie aussi la "colonne_principale" : la colonne que l'on cherche à expliquer (prix, frais, ventes, note…). On ne remplit jamais ses cases vides.
-- "raison" : une phrase courte en français, compréhensible par quelqu'un qui n'est pas data analyst, qui explique ton choix à partir du sens de CETTE colonne (ex. « On ne peut pas deviner la compagnie d'un vol : la remplir fausserait le nombre de vols par compagnie. »). Jamais la même phrase générale pour toutes les colonnes.
+MISSION 2 : EXPLIQUER LES CASES VIDES.
+Les cases vides ne seront JAMAIS remplies : elles ne comptent simplement pas dans les calculs.
+Pour CHAQUE colonne dont "nb_manquants" est supérieur à 0, écris "raison" : une phrase courte en français, compréhensible par quelqu'un qui n'est pas data analyst,
+qui explique à partir du sens de CETTE colonne pourquoi on ne devine pas ses valeurs (ex. « On ne peut pas deviner la compagnie d'un vol : la remplir fausserait le nombre de vols par compagnie. »).
+Jamais la même phrase générale pour toutes les colonnes.
 
 Réponds UNIQUEMENT avec ce JSON (les noms de colonnes écrits exactement comme dans la fiche) :
-{"roles_corriges": {"nom exact": {"role": "identifiant", "raison": "..."}}, "colonne_principale": "nom exact", "colonnes": {"nom exact": {"action": "laisser_vide", "raison": "..."}}}"""
+{"roles_corriges": {"nom exact": {"role": "identifiant", "raison": "..."}}, "colonnes": {"nom exact": {"raison": "..."}}}"""
 
 
 def choisir_traitement_manquants(fiche: dict) -> dict:
     """
-    Atlas lit la fiche d'identité et, en un seul appel : corrige les rôles faux, et choisit pour chaque colonne
-    qui a des cases vides une action du menu (laisser_vide, mediane, moyenne, mode).
-    Le nettoyeur vérifie ces choix avant de les appliquer.
+    Atlas lit la fiche d'identité et, en un seul appel : corrige les rôles faux, et explique pour chaque colonne
+    qui a des cases vides pourquoi on ne devine pas ses valeurs (elles restent vides).
     Un seul appel au modèle ; la fiche a la même taille quel que soit le nombre de lignes du fichier.
     """
     # 1. Les colonnes qui ont des cases vides (pour le journal)
     avec_vides = [c["nom"] for c in fiche["colonnes"] if c.get("nb_manquants", 0) > 0]
-    print(f"[NETTOYAGE] Atlas décide pour {len(avec_vides)} colonne(s) avec des cases vides : {avec_vides}")
+    print(f"[NETTOYAGE] Atlas explique {len(avec_vides)} colonne(s) avec des cases vides : {avec_vides}")
     # 2. Un seul appel : la consigne + la fiche allégée (jamais les données elles-mêmes)
     reponse = completion_avec_secours(
         messages=[
@@ -666,7 +794,8 @@ def retirer_devises_inventees(texte: str, reference: str) -> str:
         return texte
     reference = reference.lower()
     for mots, motif in DEVISES:
-        if not any(m in reference for m in mots):
+        # Un mot entier, pas un morceau de mot : « eur » est dans « valeur » et « Europe », ce n'est pas l'euro
+        if not any(re.search(rf"(?<![a-zà-ÿ]){re.escape(m)}(?![a-zà-ÿ])", reference) for m in mots):
             texte = re.sub(motif, "", texte, flags=re.IGNORECASE)
     return re.sub(r"\s*\(\s*\)", "", texte).strip()
 

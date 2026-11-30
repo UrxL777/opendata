@@ -17,7 +17,7 @@
 #   agent.py     : Atlas (suggestions, cases vides, chat)
 #   analyste.py  : Atlas dans son rôle de data analyst (le dashboard)
 # ═════════════════════════════════════════════════════════════════════════════════
-import os, tempfile, shutil, traceback, hashlib, math, asyncio, queue, threading
+import os, json, time, tempfile, shutil, traceback, hashlib, math, asyncio, queue, threading
 from datetime import datetime, timezone
 import pandas as pd
 import httpx
@@ -267,11 +267,55 @@ async def _tache_reanalyse():
         await asyncio.sleep(300)
 
 
+def _mettre_a_niveau() -> None:
+    """
+    Une seule fois, au démarrage du serveur : les jeux publiés avant les dernières améliorations sont mis à niveau.
+    1. un jeu dont le dashboard a été fait avec l'ancienne méthode (version < 3) est ré-analysé en entier :
+       nouveau nettoyage (nombres « 2,445 », cases vides jamais remplies), nouveau rapport, aperçu de 10 lignes,
+       puis nouveau dashboard. Un jeu à la fois, pour ménager le quota de l'IA.
+    2. un autre jeu dont l'aperçu a moins de 10 lignes reçoit ses 10 premières lignes, relues dans le fichier publié.
+    """
+    time.sleep(20)
+    try:
+        dashboards = supabase.table("dashboards").select("jeu_de_donnees_id, statut, version:contenu->version").execute().data or []
+        a_refaire = {str(d["jeu_de_donnees_id"]) for d in dashboards if d.get("statut") == "termine" and (d.get("version") or 0) < 3}
+        jeux = supabase.table("jeux_de_donnees").select("id, fichiers(nom_fichier, chemin_stockage)").execute().data or []
+        for jeu in jeux:
+            if str(jeu["id"]) not in a_refaire or not jeu.get("fichiers"):
+                continue
+            fichier = jeu["fichiers"][0]
+            try:
+                contenu = supabase.storage.from_("jeux-donnees").download(fichier["chemin_stockage"])
+                httpx.post(f"{os.getenv('API_URL', 'http://localhost:8000')}/analyser", params={"fichier_id": jeu["id"]},
+                           files={"fichier": (fichier["nom_fichier"], contenu)}, timeout=300)
+                print(f"[MISE À NIVEAU] Jeu {jeu['id']} : ré-analysé avec la nouvelle méthode")
+            except Exception as e:
+                print(f"[MISE À NIVEAU] ✗ Jeu {jeu['id']} : {e}")
+        analyses = supabase.table("analyses").select("fichier_id, resultats").eq("statut", "termine").execute().data or []
+        for a in analyses:
+            resultats = a.get("resultats") or {}
+            if str(a["fichier_id"]) in a_refaire or len(resultats.get("apercu") or []) >= 10:
+                continue
+            fichiers = next((j.get("fichiers") for j in jeux if str(j["id"]) == str(a["fichier_id"])), None)
+            if not fichiers:
+                continue
+            try:
+                df = _lire_fichier_stocke(fichiers[0]["chemin_stockage"])
+                resultats["apercu"] = json.loads(df.head(10).to_json(orient="records", date_format="iso", force_ascii=False))
+                supabase.table("analyses").update({"resultats": resultats}).eq("fichier_id", a["fichier_id"]).execute()
+                print(f"[MISE À NIVEAU] Jeu {a['fichier_id']} : aperçu de 10 lignes")
+            except Exception as e:
+                print(f"[MISE À NIVEAU] ✗ Aperçu du jeu {a['fichier_id']} : {e}")
+    except Exception as e:
+        print(f"[MISE À NIVEAU] Erreur générale : {e}")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     # Au démarrage du serveur : on lance la relance automatique (toutes les 5 min) et le fil des dashboards
     tache = asyncio.create_task(_tache_reanalyse())
     threading.Thread(target=_travailleur_dashboards, daemon=True).start()  # fil lancé au démarrage
+    threading.Thread(target=_mettre_a_niveau, daemon=True).start()  # anciens jeux : ré-analysés avec la nouvelle méthode, aperçu de 10 lignes
     yield
     tache.cancel()  # arrêt propre de la relance automatique quand le serveur s'arrête
 
@@ -643,10 +687,10 @@ async def suggerer(fichier: UploadFile = File(...)):
 def filtrer_dashboard(requete: RequeteFiltre):
     """
     Recalcule les KPI et les graphiques du dashboard pour les filtres choisis par le visiteur.
-    On relance les requêtes déjà écrites par Atlas : l'IA n'est PAS appelée, donc aucun token.
+    On relance les calculs déjà enregistrés (écrits par Python) : l'IA n'est PAS appelée, donc aucun token.
     (Fonction non async : FastAPI l'exécute à part, sans bloquer le reste du serveur.)
     """
-    # 1. Lire le dashboard enregistré : il contient les requêtes SQL écrites par Atlas
+    # 1. Lire le dashboard enregistré : il contient les requêtes SQL de chaque KPI et graphique
     res = supabase.table("dashboards").select("statut, contenu, chemin_propre") \
         .eq("jeu_de_donnees_id", requete.jeu_id).maybe_single().execute()
     if not res or not res.data or res.data.get("statut") != "termine" or not res.data.get("contenu"):
@@ -671,7 +715,7 @@ def filtrer_dashboard(requete: RequeteFiltre):
 
     graphiques = []
     for g in contenu.get("graphiques") or []:
-        r = executer_requete(chemin, g["sql"], filtres, colonnes_calculees)
+        r = executer_requete(chemin, g["sql"], filtres, colonnes_calculees, limite=g.get("limite"))
         resultat = mettre_en_forme_resultat(r, g["x"], g.get("serie")) if r["ok"] else None
         graphiques.append({"id": g["id"], "resultat": _nettoyer_nan(resultat) if resultat else None})
 

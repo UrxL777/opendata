@@ -1,0 +1,95 @@
+/* ═══ STYLES DES COMPOSANTS ANIMÉS : animation de l'accueil, carrousel 3D, cartes ═══
+   Les couleurs viennent de la palette d'index.css (var(--orange-opendata), var(--violet-opendata)…). */
+
+/* ── L'animation de l'accueil (scène de 600 × 400, mise à l'échelle par le composant) ── */
+.anim-boite { position: relative; width: 100%; aspect-ratio: 600 / 400; }
+.anim { position: absolute; left: 0; top: 0; width: 600px; height: 400px; transform-origin: 0 0; border-radius: 24px; background: #fff; box-shadow: 0 0 0 1px var(--sable), 0 30px 60px -40px rgba(80, 45, 20, .45); overflow: hidden; }
+.anim-etapes { position: absolute; left: 20px; top: 16px; display: flex; gap: 6px; }
+.anim-etapes span { font: 600 11px ui-monospace, Menlo, monospace; padding: 5px 10px; border-radius: 999px; background: var(--blanc-chaud); color: var(--taupe-clair); transition: background .3s, color .3s; }
+.anim-etapes span.on { background: var(--orange-opendata); color: #fff; }
+.tableau { position: absolute; left: 22px; top: 58px; width: 300px; }
+.at, .al { display: grid; grid-template-columns: 92px 70px 64px 44px; gap: 6px; font: 12px ui-monospace, Menlo, monospace; }
+.at span { color: var(--violet-opendata); font-weight: 600; padding: 6px 8px; background: var(--violet-tres-pale); border-radius: 7px; }
+.al-zone { position: relative; height: 250px; margin-top: 8px; }
+.al { position: absolute; left: 0; top: 0; }
+.al span { padding: 6px 8px; background: #fff; box-shadow: 0 0 0 1px var(--sable); border-radius: 7px; white-space: nowrap; overflow: hidden; color: var(--encre); }
+.al.faute span { background: #fdecea; color: var(--rouge-opendata); box-shadow: 0 0 0 1px #f6c9c5; }
+.al em { position: absolute; left: calc(100% + 8px); top: 5px; font: 600 10.5px ui-monospace, Menlo, monospace; font-style: normal; color: var(--rouge-opendata); white-space: nowrap; }
+.al .v { font-weight: 600; }
+.balayage { position: absolute; left: -6px; top: -4px; width: 26px; height: 300px; border-radius: 10px; background: linear-gradient(90deg, transparent, rgba(232, 98, 27, .28), transparent); box-shadow: 0 0 24px rgba(232, 98, 27, .35); opacity: 0; pointer-events: none; }
+.jeton { position: absolute; left: 0; top: 0; font: 600 12px ui-monospace, Menlo, monospace; color: #fff; background: var(--orange-opendata); border-radius: 7px; padding: 5px 8px; opacity: 0; }
+.moteur { position: absolute; left: 410px; top: 105px; width: 170px; height: 170px; opacity: 0; }
+.engrenage { position: absolute; inset: 0; width: 100%; height: 100%; }
+.moteur-texte { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 2px; }
+.moteur-texte .symboles { font: 600 12px ui-monospace, Menlo, monospace; color: var(--violet-opendata); }
+.moteur-texte b { font: 800 30px "Sora", system-ui, sans-serif; color: var(--orange-opendata); font-variant-numeric: tabular-nums; }
+.moteur-texte span:last-child { font-size: 11px; color: var(--taupe); }
+.tableau-dash { position: absolute; inset: 56px 20px 20px; display: grid; grid-template-columns: 1fr 1fr 1fr; grid-template-rows: 78px 1fr; gap: 12px; opacity: 0; }
+.ad-kpi, .ad-panneau { border-radius: 14px; background: var(--blanc-chaud); padding: 10px 12px; }
+.ad-kpi b { display: block; font: 800 26px "Sora", system-ui, sans-serif; color: var(--orange-opendata); font-variant-numeric: tabular-nums; }
+.ad-kpi span, .ad-panneau h4 { font: 500 11.5px "Inter", system-ui, sans-serif; color: var(--taupe); margin: 0; letter-spacing: 0; }
+.ad-courbe { grid-column: 3; grid-row: 1; }
+.ad-courbe svg { width: 100%; height: 44px; }
+.ad-barres { grid-column: 1 / 3; grid-row: 2; display: flex; flex-direction: column; }
+.barres { flex: 1; display: flex; align-items: flex-end; gap: 14px; padding: 10px 6px 4px; }
+.ab { flex: 1; background: var(--orange-opendata); border-radius: 6px 6px 2px 2px; transform-origin: bottom; }
+.noms { display: flex; gap: 14px; padding-inline: 6px; font: 10px ui-monospace, Menlo, monospace; color: var(--taupe-clair); }
+.noms span { flex: 1; text-align: center; }
+.ad-anneau { grid-column: 3; grid-row: 2; display: flex; flex-direction: column; }
+.ad-anneau svg { flex: 1; width: 100%; }
+.anim.fixe .tableau, .anim.fixe .moteur, .anim.fixe .jeton { display: none; }
+.anim.fixe .tableau-dash { opacity: 1; }
+.anim.fixe .a-arc.a1 { stroke-dasharray: 128 220; }
+.anim.fixe .a-arc.a2 { stroke-dasharray: 62 220; }
+
+/* ── Le carrousel 3D ── */
+.cf { position: relative; perspective: 1500px; overflow: hidden; touch-action: pan-y; cursor: grab; user-select: none; -webkit-user-select: none; outline-offset: 6px; }
+.cf.glisse { cursor: grabbing; }
+.cf:focus-visible { outline: 3px solid var(--violet-opendata); border-radius: 16px; }
+.cf-scene { position: absolute; inset: 0; transform-style: preserve-3d; }
+.cf-carte { position: absolute; left: 50%; top: 50%; transform-style: preserve-3d; will-change: transform; }
+.cf-carte svg, .cf-carte img { pointer-events: none; }
+.cf-bas { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 6px; }
+.cf-fleche { width: 40px; height: 40px; border-radius: 50%; border: 0; background: #fff; box-shadow: 0 0 0 1px var(--sable); font-size: 22px; line-height: 1; cursor: pointer; color: var(--encre); }
+.cf-fleche:hover { box-shadow: 0 0 0 1px var(--orange-opendata); color: var(--orange-opendata); }
+.cf-points { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 60%; }
+.cf-points button { width: 8px; height: 8px; padding: 0; border: 0; border-radius: 50%; background: var(--sable); cursor: pointer; transition: width .25s, background .25s; }
+.cf-points button.on { width: 22px; border-radius: 6px; background: var(--orange-opendata); }
+.cf-legende { text-align: center; font-size: 13px; color: var(--taupe-clair); margin-top: 8px; }
+
+/* Les cartes des carrousels (catégorie, jeu de données, dashboard) */
+.cc { position: relative; height: 370px; border-radius: 24px; padding: 22px; overflow: hidden; display: flex; flex-direction: column; gap: 10px; text-align: left;
+  background: var(--c-fond, #fff); color: var(--c-texte, var(--encre)); box-shadow: 0 30px 50px -30px rgba(60, 35, 15, .5), 0 0 0 1px rgba(0, 0, 0, .04); }
+.cc::after { content: ""; position: absolute; right: -50px; bottom: -70px; width: 200px; height: 200px; border-radius: 50%; background: var(--c-rond, var(--blanc-chaud)); opacity: .45; }
+.cc-nb { font: 600 11px ui-monospace, Menlo, monospace; letter-spacing: .07em; text-transform: uppercase; opacity: .85; }
+.cc h3 { font-size: 24px; line-height: 1.12; font-weight: 700; margin: 0; color: inherit; }
+.cc-desc { font-size: 14px; opacity: .88; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.cc-bas { margin-top: auto; position: relative; z-index: 1; display: grid; gap: 10px; }
+.cc-bas svg { width: 100%; height: 62px; color: var(--c-texte); }
+.cc-ouvrir { font: 600 12.5px ui-monospace, Menlo, monospace; opacity: 0; transition: opacity .3s; }
+.cc-meta { font: 500 12.5px ui-monospace, Menlo, monospace; opacity: .85; }
+.cf-carte.centre .cc-ouvrir { opacity: 1; }
+.cc-icone { width: 54px; height: 54px; border-radius: 16px; display: grid; place-items: center; background: rgba(255, 255, 255, .35); }
+.cc-dash { background: #fff; color: var(--encre); padding: 0; gap: 0; }
+.cc-dash::after { display: none; }
+.cc-vignette { height: 200px; background: var(--blanc-chaud); padding: 14px; pointer-events: none; }
+.cc-texte { padding: 16px 20px; display: grid; gap: 6px; }
+.cc-texte .cc-nb { color: var(--orange-opendata-fonce); }
+.cc-texte h3 { font-size: 20px; }
+.cc-texte .cc-ouvrir { color: var(--violet-opendata); }
+
+/* La grille : les mêmes cartes que le carrousel, rangées en lignes */
+.grille-cartes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 20px; padding-block: 8px 4px; }
+.grille-cartes > a { display: block; border-radius: 24px; text-decoration: none; transition: transform .2s; }
+.grille-cartes > a:hover { transform: translateY(-4px); }
+.grille-cartes > a:focus-visible { outline: 3px solid var(--violet-opendata); outline-offset: 3px; }
+.grille-cartes .cc { height: 340px; box-shadow: 0 20px 40px -30px rgba(60, 35, 15, .45), 0 0 0 1px rgba(0, 0, 0, .04); }
+.grille-cartes .cc-ouvrir { opacity: 1; }
+.grille-cartes .cc.cc-dash { height: auto; min-height: 340px; }
+
+/* Le choix Carrousel / Grille */
+.bascule { display: inline-flex; border-radius: 12px; box-shadow: 0 0 0 1px var(--sable); overflow: hidden; background: #fff; }
+.bascule button { border: 0; background: none; padding: 9px 14px; font: 600 13.5px "Inter", system-ui, sans-serif; color: var(--taupe); cursor: pointer; }
+.bascule button.on { background: var(--encre); color: #fff; }
+
+@media (prefers-reduced-motion: reduce) { .anim-etapes span, .cf-points button, .cc-ouvrir { transition: none; } }
