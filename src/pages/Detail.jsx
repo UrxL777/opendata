@@ -3,7 +3,7 @@
 //   1. lire le jeu, sa catégorie, ses fichiers et le pseudo de son auteur (vue vue_jeux_avec_pseudo)
 //   2. lire le rapport fait par le serveur (table analyses) : l'aperçu des premières lignes et le rapport de nettoyage ;
 //      tant qu'il n'est pas prêt, RapportEnAttente affiche « en cours » et recharge la page toutes les 30 secondes
-//   3. lire la description des colonnes écrite pour le dashboard (table dashboards) : chaque colonne, utilisée ou non
+//   3. lire la description des colonnes écrite pour le dashboard (table dashboards) : chaque colonne, utilisée ou non, et pourquoi
 //   4. trois onglets : Aperçu des données, Rapport de qualité, Colonnes
 //   5. le téléchargement : lien public du fichier (Storage) + compteur augmenté (fonction SQL compt_tel)
 
@@ -99,8 +99,18 @@ function Rapport({ rapport }) {
   )
 }
 
-// Onglet 3 : toutes les colonnes du jeu, chacune expliquée en langage simple, avec « utilisée » ou « non utilisée » pour l'analyse
-function Colonnes({ description }) {
+// Onglet 3 : toutes les colonnes du jeu, chacune expliquée en langage simple, avec « utilisée » ou « non utilisée » ;
+// une colonne non utilisée dit pourquoi (vérification du serveur qui la cite, sinon une raison selon son sens)
+function raisonNonUtilisee(c, verifications) {
+  const trouvee = (verifications ?? []).find((v) => v.includes(`'${c.nom}'`))
+  if (trouvee) return trouvee
+  if (c.sens === 'nom') return 'C’est le nom propre de chaque ligne : il sert à repérer une ligne, pas à calculer.'
+  if (c.sens === 'identifiant') return 'C’est un code ou un numéro qui identifie une ligne : on ne fait pas de calcul dessus.'
+  if (c.sens === 'ignorer') return 'Colonne technique ou sans intérêt pour l’analyse : un code, une valeur identique partout ou une information déjà donnée par une autre colonne.'
+  if (c.sens) return 'Elle n’a pas donné de résultat assez parlant pour un graphique de ce dashboard ; elle reste disponible dans les données et dans le chat d’Atlas.'
+  return 'Elle n’a pas été retenue pour les graphiques de ce dashboard ; elle reste disponible dans les données et dans le chat d’Atlas.'
+}
+function Colonnes({ description, verifications }) {
   const colonnes = description?.colonnes ?? []
   if (!colonnes.length) return <p className="text-sm text-texte-doux">La description des colonnes apparaîtra quand le dashboard sera prêt.</p>
   return (
@@ -117,6 +127,7 @@ function Colonnes({ description }) {
               </span>
             </div>
             {c.description && <p className="text-sm text-texte mt-1">{c.description}</p>}
+            {!c.gardee && <p className="text-sm text-texte-principal-fonce mt-1">Pourquoi : {raisonNonUtilisee(c, verifications)}</p>}
           </li>
         ))}
       </ul>
@@ -140,7 +151,7 @@ export default function Detail() {
       const [{ data: j }, { data: a }, { data: d }] = await Promise.all([
         supabase.from('vue_jeux_avec_pseudo').select('*, categories(nom, description), fichiers(*)').eq('id', id).maybeSingle(),
         supabase.from('analyses').select('statut, resultats').eq('fichier_id', id).maybeSingle(),
-        supabase.from('dashboards').select('statut, description:contenu->description').eq('jeu_de_donnees_id', id).maybeSingle(),
+        supabase.from('dashboards').select('statut, description:contenu->description, verifications:contenu->verifications').eq('jeu_de_donnees_id', id).maybeSingle(),
       ])
       setJeu(j); setAnalyse(a); setDashboard(d); setChargement(false)
     }
@@ -215,7 +226,7 @@ export default function Detail() {
         {!rapport && onglet !== 'colonnes' ? <RapportEnAttente />
           : onglet === 'apercu' ? <Apercu lignes={apercu} />
           : onglet === 'rapport' ? <Rapport rapport={rapport} />
-          : <Colonnes description={dashboard?.description} />}
+          : <Colonnes description={dashboard?.description} verifications={dashboard?.verifications} />}
       </div>
 
       {/* Les fichiers (un jeu peut exister en plusieurs formats) */}
