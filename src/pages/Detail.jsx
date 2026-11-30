@@ -37,19 +37,23 @@ function RapportEnAttente() {
   )
 }
 
-// Onglet 1 : les premières lignes du fichier (enregistrées par le serveur avec le rapport)
+// Onglet 1 : les 10 premières lignes du fichier (enregistrées par le serveur avec le rapport), numérotées comme dans un tableur
 function Apercu({ lignes }) {
   if (!lignes?.length) return <p className="text-sm text-texte-doux">L’aperçu n’est pas disponible pour ce jeu de données.</p>
-  const colonnes = Object.keys(lignes[0])
+  const premieres = lignes.slice(0, 10)
+  const colonnes = Object.keys(premieres[0])
   return (
     <div className="bg-fond border border-bordure rounded-2xl p-5">
-      <p className="text-sm text-texte-doux mb-3">Les {lignes.length} premières lignes du fichier{lignes.length < 15 ? ' (les jeux publiés plus tôt en gardent 5 jusqu’à leur prochaine analyse)' : ''}.</p>
       <div className="overflow-x-auto">
         <table className="w-full text-sm border-collapse">
-          <thead><tr>{colonnes.map((c) => <th key={c} className="text-left font-mono text-xs font-semibold text-texte-bleu-vif px-3 py-2 border-b border-bordure whitespace-nowrap">{c}</th>)}</tr></thead>
+          <thead><tr>
+            <th className="sticky left-0 bg-fond w-10 px-2 py-2 border-b border-bordure" aria-label="Numéro de ligne" />
+            {colonnes.map((c) => <th key={c} className="text-left font-mono text-xs font-semibold text-texte-bleu-vif px-3 py-2 border-b border-bordure whitespace-nowrap">{c}</th>)}
+          </tr></thead>
           <tbody>
-            {lignes.map((l, i) => (
+            {premieres.map((l, i) => (
               <tr key={i}>
+                <td className="sticky left-0 bg-fond-doux text-center font-mono text-xs text-texte-discret px-2 py-2 border-b border-bordure-legere">{i + 1}</td>
                 {colonnes.map((c) => (
                   <td key={c} className={`px-3 py-2 border-b border-bordure-legere whitespace-nowrap ${typeof l[c] === 'number' ? 'text-right tabular-nums' : ''}`}>
                     {l[c] === null || l[c] === undefined || l[c] === '' ? <span className="text-xs text-texte-discret bg-fond-gris rounded px-1.5">vide</span> : String(l[c])}
