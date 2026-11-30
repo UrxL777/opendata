@@ -23,23 +23,26 @@ export default function Accueil() {
 
   useEffect(() => {
     async function charger() {
-      // 1. Nombre de jeux visibles (count : Supabase compte sans renvoyer les lignes)
-      const { count: jeux } = await supabase.from('jeux_de_donnees').select('*', { count: 'exact', head: true }).eq('visible', true)
-      // 2. Nombre d'inscrits (table profiles)
-      const { count: utilisateurs } = await supabase.from('profiles').select('*', { count: 'exact', head: true })
-      // 3. Les dashboards créés par Atlas (seulement ceux qui sont prêts)
-      const { count: dashboards } = await supabase.from('dashboards').select('*', { count: 'exact', head: true }).eq('statut', 'termine')
-      // 4. Total des téléchargements : on additionne le compteur de chaque fichier
-      const { data: fichiers } = await supabase.from('fichiers').select('telechargements')
-      const telechargements = fichiers?.reduce((acc, f) => acc + (f.telechargements ?? 0), 0) ?? 0
-      // 5. Les catégories, puis le nombre de jeux dans chacune ; les plus fournies d'abord
-      const { data: cats } = await supabase.from('categories').select('*').order('nom', { ascending: true })
-      const { data: comptages } = await supabase.from('jeux_de_donnees').select('categorie_id').eq('visible', true)
+      // Les 6 demandes partent EN MÊME TEMPS (Promise.all) : les chiffres arrivent plus vite qu'une par une
+      const [rJeux, rUtilisateurs, rDashboards, rFichiers, rCats, rComptages] = await Promise.all([
+        // 1. Nombre de jeux visibles (count : Supabase compte sans renvoyer les lignes)
+        supabase.from('jeux_de_donnees').select('*', { count: 'exact', head: true }).eq('visible', true),
+        // 2. Nombre d'inscrits (table profiles)
+        supabase.from('profiles').select('*', { count: 'exact', head: true }),
+        // 3. Les dashboards créés par Atlas (seulement ceux qui sont prêts)
+        supabase.from('dashboards').select('*', { count: 'exact', head: true }).eq('statut', 'termine'),
+        // 4. Le compteur de téléchargements de chaque fichier
+        supabase.from('fichiers').select('telechargements'),
+        // 5. Les catégories, puis la catégorie de chaque jeu visible
+        supabase.from('categories').select('*').order('nom', { ascending: true }),
+        supabase.from('jeux_de_donnees').select('categorie_id').eq('visible', true),
+      ])
+      const telechargements = rFichiers.data?.reduce((acc, f) => acc + (f.telechargements ?? 0), 0) ?? 0
       const compte = {}
-      comptages?.forEach((j) => { if (j.categorie_id) compte[j.categorie_id] = (compte[j.categorie_id] ?? 0) + 1 })
-      const catsAvecCompte = (cats ?? []).map((c) => ({ ...c, nb_jeux: compte[c.id] ?? 0 })).sort((a, b) => b.nb_jeux - a.nb_jeux)
+      rComptages.data?.forEach((j) => { if (j.categorie_id) compte[j.categorie_id] = (compte[j.categorie_id] ?? 0) + 1 })
+      const catsAvecCompte = (rCats.data ?? []).map((c) => ({ ...c, nb_jeux: compte[c.id] ?? 0 })).sort((a, b) => b.nb_jeux - a.nb_jeux)
 
-      setStats({ jeux: jeux ?? 0, utilisateurs: utilisateurs ?? 0, telechargements, dashboards: dashboards ?? 0 })
+      setStats({ jeux: rJeux.count ?? 0, utilisateurs: rUtilisateurs.count ?? 0, telechargements, dashboards: rDashboards.count ?? 0 })
       setCategories(catsAvecCompte)
     }
     charger()
