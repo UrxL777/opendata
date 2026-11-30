@@ -3,7 +3,7 @@
 //   1. lire le jeu, sa catégorie, ses fichiers et le pseudo de son auteur (vue vue_jeux_avec_pseudo)
 //   2. lire le rapport fait par le serveur (table analyses) : l'aperçu des premières lignes et le rapport de nettoyage ;
 //      tant qu'il n'est pas prêt, RapportEnAttente affiche « en cours » et recharge la page toutes les 30 secondes
-//   3. lire la description des colonnes écrite pour le dashboard (table dashboards) : colonnes utilisées et écartées
+//   3. lire la description des colonnes écrite pour le dashboard (table dashboards) : chaque colonne, utilisée ou non
 //   4. trois onglets : Aperçu des données, Rapport de qualité, Colonnes
 //   5. le téléchargement : lien public du fichier (Storage) + compteur augmenté (fonction SQL compt_tel)
 
@@ -43,7 +43,7 @@ function Apercu({ lignes }) {
   const colonnes = Object.keys(lignes[0])
   return (
     <div className="bg-fond border border-bordure rounded-2xl p-5">
-      <p className="text-sm text-texte-doux mb-3">Les {lignes.length} premières lignes du fichier.</p>
+      <p className="text-sm text-texte-doux mb-3">Les {lignes.length} premières lignes du fichier{lignes.length < 15 ? ' (les jeux publiés plus tôt en gardent 5 jusqu’à leur prochaine analyse)' : ''}.</p>
       <div className="overflow-x-auto">
         <table className="w-full text-sm border-collapse">
           <thead><tr>{colonnes.map((c) => <th key={c} className="text-left font-mono text-xs font-semibold text-texte-bleu-vif px-3 py-2 border-b border-bordure whitespace-nowrap">{c}</th>)}</tr></thead>
@@ -95,34 +95,27 @@ function Rapport({ rapport }) {
   )
 }
 
-// Onglet 3 : chaque colonne expliquée en langage simple ; les colonnes écartées disent pourquoi
-function raisonEcartee(colonne, verifications) {
-  const trouvee = (verifications ?? []).find((v) => v.includes(`'${colonne.nom}'`))
-  if (trouvee) return trouvee
-  if (colonne.sens === 'nom') return 'C’est le nom propre de chaque ligne : il sert à repérer une ligne, pas à calculer.'
-  if (colonne.sens === 'identifiant') return 'C’est un code ou un numéro qui identifie une ligne : on ne fait pas de calcul dessus.'
-  return 'Colonne technique ou sans intérêt pour l’analyse (code, valeur identique partout, information répétée).'
-}
-function Colonnes({ description, verifications }) {
+// Onglet 3 : toutes les colonnes du jeu, chacune expliquée en langage simple, avec « utilisée » ou « non utilisée » pour l'analyse
+function Colonnes({ description }) {
   const colonnes = description?.colonnes ?? []
   if (!colonnes.length) return <p className="text-sm text-texte-doux">La description des colonnes apparaîtra quand le dashboard sera prêt.</p>
-  const gardees = colonnes.filter((c) => c.gardee), ecartees = colonnes.filter((c) => !c.gardee)
-  const Ligne = ({ c }) => (
-    <div className="bg-fond-doux rounded-xl px-4 py-3 flex flex-col gap-1">
-      <code className="font-mono text-sm text-texte-titre">{c.nom}</code>
-      {c.description && <p className="text-sm text-texte">{c.description}</p>}
-      {!c.gardee && <p className="text-sm text-texte-principal-fonce">Pourquoi elle est écartée : {raisonEcartee(c, verifications)}</p>}
-    </div>
-  )
   return (
     <div className="bg-fond border border-bordure rounded-2xl p-5 flex flex-col gap-3">
       {description.description_jeu && <p className="text-texte-doux">{description.description_jeu}</p>}
-      <h3 className="font-semibold text-texte-titre">Colonnes utilisées pour l’analyse ({gardees.length} sur {colonnes.length})</h3>
-      <div className="flex flex-col gap-2">{gardees.map((c) => <Ligne key={c.nom} c={c} />)}</div>
-      {ecartees.length > 0 && <>
-        <h3 className="font-semibold text-texte-titre mt-3">Colonnes écartées ({ecartees.length})</h3>
-        <div className="flex flex-col gap-2">{ecartees.map((c) => <Ligne key={c.nom} c={c} />)}</div>
-      </>}
+      <h3 className="font-semibold text-texte-titre">Les colonnes du jeu de données ({colonnes.filter((c) => c.gardee).length} utilisées pour l’analyse sur {colonnes.length})</h3>
+      <ul className="flex flex-col gap-2">
+        {colonnes.map((c) => (
+          <li key={c.nom} className="bg-fond-doux rounded-xl px-4 py-3">
+            <div className="flex items-center gap-2 flex-wrap">
+              <code className={`font-mono text-sm ${c.gardee ? 'text-texte-titre' : 'text-texte-discret'}`}>{c.nom}</code>
+              <span className={`text-xs px-2 py-0.5 rounded-full ${c.gardee ? 'bg-fond-bleu-clair text-principal-survol' : 'bg-fond-gris text-texte-discret'}`}>
+                {c.gardee ? 'utilisée' : 'non utilisée'}
+              </span>
+            </div>
+            {c.description && <p className="text-sm text-texte mt-1">{c.description}</p>}
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }
@@ -143,7 +136,7 @@ export default function Detail() {
       const [{ data: j }, { data: a }, { data: d }] = await Promise.all([
         supabase.from('vue_jeux_avec_pseudo').select('*, categories(nom, description), fichiers(*)').eq('id', id).maybeSingle(),
         supabase.from('analyses').select('statut, resultats').eq('fichier_id', id).maybeSingle(),
-        supabase.from('dashboards').select('statut, description:contenu->description, verifications:contenu->verifications').eq('jeu_de_donnees_id', id).maybeSingle(),
+        supabase.from('dashboards').select('statut, description:contenu->description').eq('jeu_de_donnees_id', id).maybeSingle(),
       ])
       setJeu(j); setAnalyse(a); setDashboard(d); setChargement(false)
     }
@@ -218,7 +211,7 @@ export default function Detail() {
         {!rapport && onglet !== 'colonnes' ? <RapportEnAttente />
           : onglet === 'apercu' ? <Apercu lignes={apercu} />
           : onglet === 'rapport' ? <Rapport rapport={rapport} />
-          : <Colonnes description={dashboard?.description} verifications={dashboard?.verifications} />}
+          : <Colonnes description={dashboard?.description} />}
       </div>
 
       {/* Les fichiers (un jeu peut exister en plusieurs formats) */}

@@ -318,7 +318,7 @@ def construire_contexte(jeu_id: str) -> str:
         if apercu:
             lignes.append(
                 f"\nAperçu des premières lignes :\n"
-                f"{json.dumps(apercu, ensure_ascii=False, indent=2)}"
+                f"{json.dumps(apercu[:5], ensure_ascii=False, indent=2)}"   # 5 lignes suffisent à Atlas (moins de tokens)
             )
 
         if texte_dash:
