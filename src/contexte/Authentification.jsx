@@ -33,8 +33,11 @@ export function FournisseurAuth({ children }) {
     })
 
     // 2. Être prévenu à chaque connexion ou déconnexion
+    // (au retour sur l'onglet, Supabase renouvelle la session : même personne, nouvel objet ; on garde alors l'ancien,
+    //  sinon les pages se rechargeaient et le travail en cours, comme une publication commencée, était perdu)
     const { data: ecouteur } = supabase.auth.onAuthStateChange((_evenement, session) => {
-      setUtilisateur(session?.user ?? null)
+      const nouveau = session?.user ?? null
+      setUtilisateur((avant) => (avant && nouveau && avant.id === nouveau.id ? avant : nouveau))
     })
 
     return () => ecouteur.subscription.unsubscribe()
