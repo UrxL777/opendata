@@ -45,7 +45,11 @@ export default function Dashboards() {
   const [cartes, setCartes] = useState([])
   const [chargement, setChargement] = useState(true)
   const [recherche, setRecherche] = useState('')
-  const [pageCourante, setPageCourante] = useState(1)
+  // La page de la grille est dans l'adresse (?page=2) : « Retour » revient à la page d'avant
+  const pageCourante = Number(searchParams.get('page')) || 1
+  const changerPage = (n) => setSearchParams((p) => { const s = new URLSearchParams(p); if (n > 1) s.set('page', n); else s.delete('page'); return s })
+  // Une nouvelle recherche ou un nouveau filtre : retour à la page 1, sans ajouter d'étape à l'historique
+  const premierePage = () => { if (searchParams.get('page')) setSearchParams((p) => { const s = new URLSearchParams(p); s.delete('page'); return s }, { replace: true }) }
 
   const categorieActive = searchParams.get('categorie') ?? ''
 
@@ -71,7 +75,6 @@ export default function Dashboards() {
       // On associe chaque jeu à son dashboard ; les jeux sans dashboard ne sont pas affichés
       const parJeu = Object.fromEntries((dashboards ?? []).map(d => [String(d.jeu_de_donnees_id), d]))
       setCartes((jeux ?? []).filter(j => parJeu[String(j.id)]).map(j => ({ jeu: j, dashboard: parJeu[String(j.id)] })))
-      setPageCourante(1)
       setChargement(false)
     }
     charger()
@@ -79,8 +82,7 @@ export default function Dashboards() {
 
   function changerCategorie(id) {
     if (id === '') setSearchParams({})
-    else setSearchParams({ categorie: id })
-    setPageCourante(1)
+    else setSearchParams({ categorie: id })   // la nouvelle adresse n'a pas de ?page : retour à la page 1
   }
 
   function changerVue(v) { setVue(v); try { localStorage.setItem('vue_dashboards', v) } catch { /* préférence simplement non gardée */ } }
@@ -102,7 +104,7 @@ export default function Dashboards() {
       <div className="flex flex-wrap gap-2 mb-3">
         <label className="flex flex-[1_1_320px] items-center gap-2 border border-bordure rounded-xl px-4 py-2.5 bg-fond focus-within:border-bordure-focus">
           <Search size={18} className="text-texte-discret" />
-          <input value={recherche} onChange={e => { setRecherche(e.target.value); setPageCourante(1) }}
+          <input value={recherche} onChange={e => { setRecherche(e.target.value); premierePage() }}
             placeholder="Rechercher un dashboard" aria-label="Rechercher un dashboard" className="flex-1 min-w-0 outline-none text-sm bg-transparent" />
         </label>
         <select value={categorieActive} onChange={e => changerCategorie(e.target.value)} aria-label="Catégorie"
@@ -132,7 +134,7 @@ export default function Dashboards() {
               </Link>
             ))}
           </div>
-          <Pagination pageCourante={pageCourante} totalPages={totalPages} onChanger={setPageCourante} />
+          <Pagination pageCourante={pageCourante} totalPages={totalPages} onChanger={changerPage} />
         </>
       )}
     </main>

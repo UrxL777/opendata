@@ -8,7 +8,7 @@
 //   5. le téléchargement : lien public du fichier (Storage) + compteur augmenté (fonction SQL compt_tel)
 
 import { useEffect, useState } from 'react'
-import { useParams, Link } from 'react-router-dom'
+import { useParams, Link, useSearchParams } from 'react-router-dom'
 import { Download, ArrowLeft, ChartColumnBig } from 'lucide-react'
 import { supabase } from '../supabase'
 
@@ -142,7 +142,10 @@ export default function Detail() {
   const [jeu, setJeu] = useState(null)
   const [analyse, setAnalyse] = useState(null)
   const [dashboard, setDashboard] = useState(null)
-  const [onglet, setOnglet] = useState('apercu')
+  // L'onglet est dans l'adresse (?onglet=rapport) : « Retour » revient à l'onglet d'avant
+  const [parametres, setParametres] = useSearchParams()
+  const onglet = parametres.get('onglet') || 'apercu'
+  const setOnglet = (o) => setParametres(o === 'apercu' ? {} : { onglet: o })
   const [chargement, setChargement] = useState(true)
 
   useEffect(() => {
