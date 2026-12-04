@@ -46,7 +46,11 @@ export default function Donnees() {
   const [recherche, setRecherche] = useState('')
   const [format, setFormat] = useState('')
   const [vue, setVue] = useState(() => { try { return localStorage.getItem('vue_donnees') || 'carrousel' } catch { return 'carrousel' } })
-  const [pageCourante, setPageCourante] = useState(1)
+  // La page de la grille est dans l'adresse (?page=2) : « Retour » revient à la page d'avant
+  const pageCourante = Number(searchParams.get('page')) || 1
+  const changerPage = (n) => setSearchParams((p) => { const s = new URLSearchParams(p); if (n > 1) s.set('page', n); else s.delete('page'); return s })
+  // Une nouvelle recherche ou un nouveau filtre : retour à la page 1, sans ajouter d'étape à l'historique
+  const premierePage = () => { if (searchParams.get('page')) setSearchParams((p) => { const s = new URLSearchParams(p); s.delete('page'); return s }, { replace: true }) }
 
   const categorieActive = searchParams.get('categorie') ?? ''
 
@@ -67,7 +71,6 @@ export default function Donnees() {
       if (recherche) requete = requete.ilike('titre', `%${recherche}%`)
       const { data } = await requete
       setJeux(data ?? [])
-      setPageCourante(1)
       // 3. Le nombre de lignes de chaque jeu, lu dans son rapport de nettoyage
       const ids = (data ?? []).map((j) => j.id)
       if (ids.length) {
@@ -80,8 +83,7 @@ export default function Donnees() {
 
   function changerCategorie(id) {
     if (id === '') setSearchParams({})
-    else setSearchParams({ categorie: id })
-    setPageCourante(1)
+    else setSearchParams({ categorie: id })   // la nouvelle adresse n'a pas de ?page : retour à la page 1
   }
   function changerVue(v) { setVue(v); try { localStorage.setItem('vue_donnees', v) } catch { /* préférence simplement non gardée */ } }
 
@@ -107,7 +109,7 @@ export default function Donnees() {
         <div className="flex flex-wrap gap-2 mb-3">
           <label className="flex flex-[1_1_320px] items-center gap-2 border border-bordure rounded-xl px-4 py-2.5 bg-fond focus-within:border-bordure-focus">
             <Search size={18} className="text-texte-discret" />
-            <input value={recherche} onChange={(e) => { setRecherche(e.target.value); setPageCourante(1) }}
+            <input value={recherche} onChange={(e) => { setRecherche(e.target.value); premierePage() }}
               placeholder="Rechercher : budget, population, ventes…" aria-label="Rechercher un jeu de données" className="flex-1 min-w-0 outline-none text-sm bg-transparent" />
           </label>
           <select value={categorieActive} onChange={(e) => changerCategorie(e.target.value)} aria-label="Catégorie"
@@ -115,7 +117,7 @@ export default function Donnees() {
             <option value="">Toutes les catégories</option>
             {categories.map((cat) => <option key={cat.id} value={String(cat.id)}>{cat.nom}</option>)}
           </select>
-          <select value={format} onChange={(e) => { setFormat(e.target.value); setPageCourante(1) }} aria-label="Format"
+          <select value={format} onChange={(e) => { setFormat(e.target.value); premierePage() }} aria-label="Format"
             className="border border-bordure rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-bordure-focus bg-fond">
             <option value="">Tous les formats</option>
             {Object.keys(FORMATS).map((f) => <option key={f} value={f}>{f}</option>)}
@@ -154,7 +156,7 @@ export default function Donnees() {
                 </Link>
               ))}
             </div>
-            <Pagination pageCourante={pageCourante} totalPages={totalPages} onChanger={setPageCourante} />
+            <Pagination pageCourante={pageCourante} totalPages={totalPages} onChanger={changerPage} />
           </>
         )}
       </main>
